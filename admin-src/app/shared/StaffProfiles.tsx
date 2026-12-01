@@ -28,6 +28,7 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
  function resetDiscovery(){setDiscovery(undefined);setReadbacks(undefined);}
  function reloadDiscovery(){resetDiscovery();refreshDiscovery(value=>value+1);}
  const [selectedMember,setSelectedMember]=useState('');
+ const [detailRefresh,refreshDetail]=useState(0);
  const selected=manager?selectedMember:ownId;
  const activeDetail=useRef<object|null>(null);
  const [snapshot,setSnapshot]=useState<Snapshot>();const [error,setError]=useState('');const [missing,setMissing]=useState(false);const [busy,setBusy]=useState(false);
@@ -38,7 +39,7 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
   activeDetail.current=generation;
   setSnapshot(undefined);setMissing(false);setError('');setBusy(false);
   return()=>{if(activeDetail.current===generation)activeDetail.current=null;};
- },[available,discoveryKey,selected,fetcher]);
+ },[available,discoveryKey,selected,fetcher,detailRefresh]);
  const isCurrent=(generation:object|null)=>generation!==null&&activeDetail.current===generation;
  async function call(action:string,body?:unknown,signal?:AbortSignal){const response=await fetcher('/api/admin/'+action,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',signal,headers:body===undefined?{}:{'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});const data=await response.json();if(!response.ok)throw Object.assign(new Error(data.error?.message||'Profile could not be loaded.'),{code:data.error?.code});return data;}
  function profile(data:Snapshot){if(data.profile.id!==selected)throw Error('Profile did not match');return {...data.profile,...(data.profile.photo?{photoUrl:'/api/admin/staff-profile-photo?id='+selected+'&revision='+data.profile.revision}:{})};}
@@ -109,7 +110,7 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
    .then(data=>{if(!controller.signal.aborted&&isCurrent(generation)){setSnapshot(data);if(manager&&data.schema===1&&data.profile?.id===selected&&Object.hasOwn(data,'pending'))recordPending(data);}})
    .catch(e=>{if(!controller.signal.aborted&&isCurrent(generation)){setMissing(e.code==='not_found');setError(e.message);}});
   return()=>controller.abort();
- },[available,discoveryKey,selected,fetcher]);
+ },[available,discoveryKey,selected,fetcher,detailRefresh]);
  if(!available)return null;
  function chooseMember(id:string){
   if(id===selected)return;
@@ -160,6 +161,7 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
    {manager?<button type="button" onClick={()=>chooseMember('')}>Back to staff list</button>
      :onBackToToday&&<button type="button" onClick={onBackToToday}>Back to Today</button>}
    {error&&<p role="status">{error}</p>}
+   {error&&!snapshot&&!missing&&<button type="button" onClick={()=>refreshDetail(value=>value+1)}>Retry loading profile</button>}
    {!snapshot&&!error&&<p role="status">Loading staff profile…</p>}
    {missing&&manager&&<button disabled={busy} onClick={async()=>{const generation=apiGeneration;setBusy(true);try{const result=await call('staff-profile',{action:'initialize',id:selected});if(isCurrent(generation)){setSnapshot(result);setMissing(false);setError('');}}catch(e){if(isCurrent(generation))setError(e instanceof Error?e.message:'Profile could not be created.');}finally{if(isCurrent(generation))setBusy(false);}}}>Create staff profile</button>}
    {snapshot&&snapshot.profile.id===selected&&<StaffProfileWorkspace key={selected} initialProfile={profile(snapshot)} mode={manager?'admin_direct':'staff_submission'} api={api} initialSubmissions={pending()} pendingReview={Boolean(snapshot.pending)} photoEnabled={false}/>}
