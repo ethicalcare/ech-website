@@ -136,7 +136,7 @@ export function SharedVisitReport({ visitId, visitRevision, load, loadCompletedH
               <dt>Factual summary</dt><dd>{content.summary}</dd>
               <dt>Completed tasks as reported</dt><dd>{content.completedTasks.length
                 ? <ul>{content.completedTasks.map((task, index) => <li key={index}>{task}</li>)}</ul> : 'No completed tasks were recorded in this version.'}</dd>
-              <dt>Issue text</dt><dd>{content.issue ? <>{content.issue}<p>This report does not send an incident alert.</p></> : 'No issue text was entered in this version.'}</dd>
+              <dt>Issue text</dt><dd>{content.issue ? <><span>{content.issue}</span><p>This report does not send an incident alert.</p></> : 'No issue text was entered in this version.'}</dd>
               <dt>Observations</dt><dd>{content.observations || 'No observations were entered in this version.'}</dd>
               {content.reason !== null && <><dt>Correction reason</dt><dd>{content.reason}</dd>
                 <dt>Source content event revision</dt><dd>{content.sourceRevision}

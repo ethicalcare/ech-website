@@ -22,7 +22,7 @@ test('report issue warns it does not send an incident alert for the selected ver
   await act(async()=>{root=create(React.createElement(Harness));});
   const issue=root.root.findAll(n=>n.type==='dt'&&n.children.includes('Issue text'))[0];
   const entries=issue.parent.children;const details=entries[entries.indexOf(issue)+1];
-  assert(details.children.includes('Fictional issue'));
+  assert.equal(details.findByType('span').children.join(''),'Fictional issue');
   assert.equal(details.findByType('p').children.join(''),'This report does not send an incident alert.');
   await act(async()=>root.root.findAllByType('input')[1].props.onChange());
   const emptyIssue=root.root.findAll(n=>n.type==='dt'&&n.children.includes('Issue text'))[0];
