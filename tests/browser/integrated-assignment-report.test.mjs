@@ -70,10 +70,19 @@ test('manager assigns, worker reports on phone, manager reloads, other worker is
     await panel.getByLabel('Outcome reported',{exact:true}).selectOption('completed');
     await panel.getByLabel(/^Factual summary/).fill('Fictional meal prepared.');
     await panel.getByLabel('Issue text',{exact:true}).fill('Fictional supply reminder.');
-    await panel.getByLabel('Factual observations',{exact:true}).fill('Fictional preferences followed.');
+    await panel.getByRole('button',{name:'Jump to visit notes',exact:true}).tap();
+    const observations=panel.getByLabel('Factual observations',{exact:true});
+    assert.equal(await observations.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await observations.evaluate(el=>el.tagName),'TEXTAREA');
+    await observations.fill('Fictional preferences ignored.');
+    await observations.fill('Fictional preferences followed');
+    await observations.press('End');
+    await w.page.keyboard.type('.');
+    assert.equal(await observations.inputValue(),'Fictional preferences followed.');
     await panel.getByLabel('Completed tasks · one per line, at most 50',{exact:true}).fill('Fictional meal preparation');
     await panel.getByLabel('Actual start · Vancouver',{exact:true}).fill('2026-01-15T10:10');
     await panel.getByLabel('Actual end · Vancouver',{exact:true}).fill('2026-01-15T11:00');
+
     await panel.getByRole('button',{name:'Submit report',exact:true}).tap();
     await panel.getByRole('region',{name:'Selected visit assignment',exact:true}).getByText('Completed',{exact:true}).waitFor();
     assert.deepEqual(writes,['assign','confirm','start','submit']);

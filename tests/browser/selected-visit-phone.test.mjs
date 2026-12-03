@@ -370,6 +370,7 @@ test('staff retry a lost report reply and the manager opens its dashboard review
       await panel.getByLabel('Completed tasks · one per line, at most 50',{exact:true}).fill(command.completedTasks[0]);
       await panel.getByLabel('Actual start · Vancouver',{exact:true}).fill('2026-01-15T10:10');
       await panel.getByLabel('Actual end · Vancouver',{exact:true}).fill('2026-01-15T11:00');
+
       await panel.getByRole('button',{name:'Submit report',exact:true}).tap();
       const retry=panel.getByRole('button',{name:'Retry exact request',exact:true});
       await retry.waitFor();
@@ -570,7 +571,7 @@ test('saving working partner notes does not log contact or alter follow-up and o
     await workingForm.getByText('Working description and internal notes',{exact:true}).waitFor();
     // A controlled textarea may contribute its nonempty text to Playwright's
     // label-text matcher. Use the actual labeled editor control inside this form.
-    const working=workingForm.locator('label > textarea[data-field="notes"]');
+    const working=workingForm.getByLabel('Working description and internal notes', {exact:true});
     assert.equal(await working.inputValue(),initial.notes);
     await working.fill(notes);
     await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:'Today'}).tap();

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { companyTime } from './time';
+import { VoiceNoteInput } from './VoiceNoteInput';
 import type { FollowUpInput, Lead } from '../intake/model';
 
 type FollowUpFormProps = {
@@ -30,6 +31,7 @@ export function FollowUpForm({ lead, error, onClose, onReload, onSave, pending =
   }));
   const [validation, setValidation] = useState('');
 
+
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const element = dialog.current;
@@ -39,6 +41,7 @@ export function FollowUpForm({ lead, error, onClose, onReload, onSave, pending =
   }, []);
 
   function update(field: keyof FollowUpInput, value: string) {
+
     setInput(current => { const next = { ...current, [field]: value }; onDraftChange?.(next); return next; });
     setValidation('');
   }
@@ -46,6 +49,7 @@ export function FollowUpForm({ lead, error, onClose, onReload, onSave, pending =
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+
     if (input.outcome.trim().length < 3 || input.outcome.length > 160) {
       setValidation('Enter a follow-up outcome of 3–160 characters.');
       outcomeField.current?.focus();
@@ -69,7 +73,7 @@ export function FollowUpForm({ lead, error, onClose, onReload, onSave, pending =
       <div className="form-grid">
         {canAssign ? <label className="span-two"><span>Follow-up owner</span><select aria-label="Follow-up owner" value={input.owner} disabled={pending} onChange={event => update('owner', event.target.value)}><option value={lead.owner}>{assignmentChoices.find(choice => choice.id === lead.owner)?.label || lead.owner || 'Unassigned'}</option>{assignmentChoices.filter(choice => choice.id !== lead.owner).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select></label> : <p>Assigned owner: {assignmentChoices.find(choice => choice.id === lead.owner)?.label || lead.owner || 'Unassigned'}</p>}
         <label className="span-two"><span>Follow-up outcome (required)</span><input ref={outcomeField} type="text" aria-label="Follow-up outcome" aria-describedby={`${id}-validation`} required minLength={3} maxLength={160} value={input.outcome} onChange={event => update('outcome', event.target.value)} /></label>
-        <label className="span-two"><span>Follow-up note (optional)</span><textarea aria-label="Follow-up note" maxLength={1000} rows={3} value={input.note} onChange={event => update('note', event.target.value)} /></label>
+        <div className="span-two"><VoiceNoteInput id={`${id}-note`} label="Follow-up note" rows={3} maxLength={1000} value={input.note} onChange={value => update('note', value)} /></div>
         <label className="span-two"><span>Next action (required)</span><input ref={nextActionField} type="text" aria-label="Follow-up next action" aria-describedby={`${id}-validation`} required minLength={3} maxLength={160} value={input.nextAction} onChange={event => update('nextAction', event.target.value)} /></label>
         <label className="span-two"><span>Next follow-up time (UTC)</span><input type="datetime-local" aria-label="Follow-up next time UTC" aria-describedby={`${id}-time-help`} required value={input.nextAt} onChange={event => update('nextAt', event.target.value)} /></label>
       </div>

@@ -5,6 +5,7 @@ import { taskEventLocalTime } from './visit-task-timeline';
 import { sameTaskResultInstant, taskResultActualTime } from './task-result-time';
 import { type createVisitTaskClient, type VisitTaskRead, type VisitTaskWrite, type VisitTaskOutcome, type VisitTaskResult } from './visit-task-client';
 import { SharedVisitTaskTimeline } from './SharedVisitTaskTimeline';
+import { VoiceNoteInput } from './VoiceNoteInput';
 import './shared-visit-task-results.css';
 
 type Draft = {taskId:string;expectedVersion:number;visitRevision:number;outcome:VisitTaskOutcome|'';observation:string;actualAt:string;originalActualAt?:string;reason:string};
@@ -148,7 +149,7 @@ function TaskResultsBody({enabled=false,actorId,scopeKey,visitId,visitRevision,v
       {draft&&<form onSubmit={submit} aria-label="Task result editor"><fieldset disabled={busy||!!pending||stale||!writable||!data}><legend ref={editorHeading} tabIndex={-1}>{draft.expectedVersion?`Correction to version ${draft.expectedVersion}`:'Record factual task result'}</legend>
         <p>{data?.plan?.flatMap(c=>c.tasks).find(t=>t.id===draft.taskId)?.text||data?.additions.find(a=>a.taskId===draft.taskId)?.text}</p>
         <label htmlFor={`${id}-outcome`}>Outcome<select id={`${id}-outcome`} required value={draft.outcome} onChange={e=>setDraft({...draft,outcome:e.target.value as VisitTaskOutcome})}><option value="" disabled>Choose actual outcome</option>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-        <label htmlFor={`${id}-observation`}>Factual observation<textarea id={`${id}-observation`} rows={3} maxLength={3000} value={draft.observation} onChange={e=>setDraft({...draft,observation:e.target.value})}/></label>
+        <VoiceNoteInput id={`${id}-observation`} label="Factual observation" rows={3} maxLength={3000} value={draft.observation} onChange={value=>setDraft({...draft,observation:value})}/>
         <label htmlFor={`${id}-time`}>Actual event date/time · Vancouver<input id={`${id}-time`} type="datetime-local" step="0.001" required value={draft.actualAt} onChange={e=>setDraft({...draft,actualAt:e.target.value})}/></label>
         {draft.expectedVersion>0&&<label htmlFor={`${id}-reason`}>Reason for correction<textarea id={`${id}-reason`} required minLength={3} maxLength={500} value={draft.reason} onChange={e=>setDraft({...draft,reason:e.target.value})}/></label>}
         <p>Earlier versions stay in history. The server rechecks assignment, current access and the latest result before saving.</p><button type="submit">{draft.expectedVersion?'Save correction':'Save task result'}</button>

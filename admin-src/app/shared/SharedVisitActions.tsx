@@ -5,6 +5,7 @@ import type { VisitDetail } from './visit-detail-client';
 import type { LoadVisitReport, VisitReport } from './visit-report-client';
 import type { VisitAction, VisitActionAccess, VisitActionsClient, VisitCommand } from './visit-action-client';
 import { reportLocalTime, reportUtcTime } from './visit-time';
+import { VoiceNoteInput } from './VoiceNoteInput';
 import { isVisitAction } from '../../../lib/operations/visit-action-wire.js';
 import './shared-visit-report.css';
 
@@ -128,6 +129,7 @@ export function SharedVisitActions({visit,active,client,loadDetail,loadReport,lo
       command={type:'review',version,decision:reviewDecision,note:draft.note};
     }
     else {
+
       if(visit.status==='In progress' && !['completed','follow-up','not-completed'].includes(draft.outcome)) {
         setError(true);setMessage('Choose the factual visit outcome before submitting. No outcome is selected automatically.');return;
       }
@@ -285,14 +287,14 @@ export function SharedVisitActions({visit,active,client,loadDetail,loadReport,lo
             : mode==='review' && visit.status==='Completed' ? <>
               <p>Review the latest exact version in the history above before deciding. This draft reviews version {draftReviewVersion.current}. The current report shown is version {latest?.version}, content revision {latest?.revision}, report stream revision {context.report?.reportRevision}.</p>
               <dl className="shared-visit-detail__fields"><dt>Exact summary</dt><dd>{latest?.summary}</dd><dt>Outcome</dt><dd>{latest?.outcome}</dd><dt>Actual start · Vancouver</dt><dd>{latest && reportLocalTime(latest.actualStart).replace('T',' ')}</dd><dt>Actual end · Vancouver</dt><dd>{latest && reportLocalTime(latest.actualEnd).replace('T',' ')}</dd><dt>Completed tasks</dt><dd>{latest?.completedTasks.length ? latest.completedTasks.map((task,index)=><p key={index}>{task}</p>) : 'No completed tasks were recorded in this report version.'}</dd><dt>Issue text</dt><dd>{latest?.issue || 'None entered'}</dd><dt>Observations</dt><dd>{latest?.observations || 'None entered'}</dd><dt>Note event time · Vancouver</dt><dd>{latest?.noteEventAt ? reportLocalTime(latest.noteEventAt).replace('T',' ') : 'Not recorded · unknown'}</dd><dt>Correction reason</dt><dd>{latest?.reason || 'Original report'}</dd></dl>
-              <label htmlFor={`${id}-note`}>Review note</label><textarea id={`${id}-note`} required minLength={3} maxLength={500} value={draft.note} onChange={event=>change('note',event.target.value)} />
+              <VoiceNoteInput id={`${id}-note`} label="Review note" required minLength={3} maxLength={500} value={draft.note} onChange={value=>change('note',value)} />
               <div className="shared-visit-actions__choices">
                 <button type="button" onClick={event=>{if(event.currentTarget.form?.reportValidity())submit(event,'accepted');}}>Approve report</button>
                 <button type="button" onClick={event=>{if(event.currentTarget.form?.reportValidity())submit(event,'returned');}}>Return report</button>
               </div>
             </> : <>
               {visit.status==='In progress' && <><label htmlFor={`${id}-outcome`}>Outcome reported</label><select id={`${id}-outcome`} required value={draft.outcome} onChange={event=>change('outcome',event.target.value)}><option value="" disabled>Choose the factual outcome</option><option value="completed">Completed</option><option value="follow-up">Follow-up needed</option><option value="not-completed">Not completed</option></select></>}
-              <label htmlFor={`${id}-summary`}>{completedTasks.length===0 ? 'Factual summary · what happened and why no tasks were completed' : 'Factual summary'}</label><textarea id={`${id}-summary`} required minLength={3} maxLength={2000} value={draft.summary} onChange={event=>change('summary',event.target.value)} />
+              <VoiceNoteInput id={`${id}-summary`} label={completedTasks.length===0 ? 'Factual summary · what happened and why no tasks were completed' : 'Factual summary'} required minLength={3} maxLength={2000} value={draft.summary} onChange={value=>change('summary',value)} />
               <p id={`${id}-time-help`}>Enter the actual date and time in Vancouver. The end must be after the start; actual intervals cannot exceed 24 hours or overlap another report for this worker; exactly 24 hours requires a scheduled 24-hour visit.</p>
               <label htmlFor={`${id}-start`}>Actual start · Vancouver</label><input id={`${id}-start`} type="datetime-local" step="0.001" aria-describedby={`${id}-time-help`} required value={draft.actualStart} onChange={event=>change('actualStart',event.target.value)} />
               <label htmlFor={`${id}-end`}>Actual end · Vancouver</label><input id={`${id}-end`} type="datetime-local" step="0.001" aria-describedby={`${id}-time-help`} required value={draft.actualEnd} onChange={event=>change('actualEnd',event.target.value)} />
@@ -301,8 +303,8 @@ export function SharedVisitActions({visit,active,client,loadDetail,loadReport,lo
                 ? 'No completed tasks entered. Leave this list empty when none were completed; describe what happened in the summary. An empty record alone does not prove missed care.'
                 : `${completedTasks.length} completed task${completedTasks.length===1?'':'s'} entered. List only work actually completed.`}</p>
               {visit.status==='In progress' && completedTasks.length===0 && <p>For a report with no completed tasks, choose Follow-up needed or Not completed. Record the actual visit times and factual reason; this does not approve worked time.</p>}
-              <label htmlFor={`${id}-issue`}>Issue text</label><textarea id={`${id}-issue`} maxLength={1000} value={draft.issue} onChange={event=>change('issue',event.target.value)} />
-              <label htmlFor={`${id}-observations`}>Factual observations</label><textarea id={`${id}-observations`} maxLength={3000} value={draft.observations} onChange={event=>change('observations',event.target.value)} />
+              <VoiceNoteInput id={`${id}-issue`} label="Issue text" maxLength={1000} value={draft.issue} onChange={value=>change('issue',value)} />
+              <VoiceNoteInput id={`${id}-observations`} label="Factual observations" maxLength={3000} value={draft.observations} onChange={value=>change('observations',value)} />
               {noteTimeEnabled && <><label htmlFor={`${id}-note-event`}>Note event time · Vancouver (optional)</label>
               <input id={`${id}-note-event`} type="datetime-local" step="0.001" aria-describedby={`${id}-note-event-help`} value={draft.noteEventAt} onChange={event=>change('noteEventAt',event.target.value)} />
               <p id={`${id}-note-event-help`}>Enter when the event described in this note actually occurred, if known. Leave blank when unknown. This is separate from the visit interval and the automatically recorded save time; it is never filled automatically.</p></>}
