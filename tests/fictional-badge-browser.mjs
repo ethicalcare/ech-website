@@ -29,7 +29,7 @@ try {
  sql('update public.ech_badge_demo_config set enabled=true;');
  sql(`${staff} select public.ech_badge_demo_write('${subject}','issue',0,'${randomUUID()}');`,false);
  sql(`${admin} set fixture.session_active='off'; select public.ech_badge_demo_write('${subject}','issue',0,'${randomUUID()}');`,false);
- let version=0;const issue=()=>JSON.parse(sql(`${admin} select public.ech_badge_demo_write('${subject}','issue',${version++},'${randomUUID()}');`)).token;
+ let version=0;const command=action=>{const operation=JSON.parse(sql(`${admin} select public.ech_badge_demo_write('${subject}','prepare-${action}',${version},null);`)).operationId;return JSON.parse(sql(`${admin} select public.ech_badge_demo_write('${subject}','${action}',${version++},'${operation}');`));};const issue=()=>command('issue').token;
  let unavailable=false;
  const server=createServer(async (req,res)=>{
   try {
@@ -58,7 +58,7 @@ try {
   const response=await page.goto(url);assert.equal(response.headers()['cache-control'],'no-store');await expectStatus('Active fictional badge.');
   assert.match(await page.locator('main').innerText(),/Status alone does not establish personal identity/);
   assert.match(await page.locator('main').innerText(),/778-903-5683/);
-  sql(`${admin} select public.ech_badge_demo_write('${subject}','revoke',${version++},'${randomUUID()}');`);
+  command('revoke');
   const apiResponse=page.waitForResponse(r=>r.url().endsWith('/api/fictional-badge-status'));
   await page.reload();const api=await apiResponse;assert.equal(api.headers()['cache-control'],'no-store');await expectStatus('Invalid badge link.');
   await page.goto(base+'#'+'0'.repeat(64));await expectStatus('Invalid badge link.');

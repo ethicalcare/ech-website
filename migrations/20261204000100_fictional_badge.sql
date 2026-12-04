@@ -9,6 +9,10 @@ create table public.ech_badge_demo_tokens (
   version bigint not null default 1
 );
 create table public.ech_badge_demo_receipts (operation_id uuid primary key, actor_id uuid not null, subject_id uuid not null, action text not null, expected_version bigint not null, result_version bigint not null);
+-- The database, not the caller, allocates actor-bound operation IDs.
+create table public.ech_badge_demo_preparations (operation_id uuid primary key, actor_id uuid not null, subject_id uuid not null, action text not null, expected_version bigint not null);
+alter table public.ech_badge_demo_preparations enable row level security;
+revoke all on public.ech_badge_demo_preparations from public,anon,authenticated,service_role;
 alter table public.ech_badge_demo_config enable row level security;
 
 alter table public.ech_badge_demo_tokens enable row level security;
@@ -35,7 +39,7 @@ create trigger ech_badge_demo_membership_delete before delete on public.ech_memb
 
 create function public.ech_badge_demo_write(p_subject uuid,p_action text,p_version bigint,p_operation uuid) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare new_token text; actor public.ech_memberships; target public.ech_memberships; v bigint; receipt public.ech_badge_demo_receipts; badge public.ech_badge_demo_tokens;
+declare new_token text; new_operation uuid; actor public.ech_memberships; target public.ech_memberships; v bigint; receipt public.ech_badge_demo_receipts; preparation public.ech_badge_demo_preparations; badge public.ech_badge_demo_tokens;
 begin
   perform pg_catalog.set_config('response.headers','[{"Cache-Control":"no-store"},{"Referrer-Policy":"no-referrer"},{"X-Robots-Tag":"noindex"}]',true);
   -- Lock the switch so a disable operation cannot race a write.
@@ -46,14 +50,21 @@ begin
   select m.* into target from public.ech_memberships m where m.user_id=p_subject and m.active and m.operational_role='staff' and not m.application_admin and not m.technical_admin and not m.delegated_user_admin for share;
   if not found then raise sqlstate 'PT403'; end if;
   if (actor.application_admin or (actor.delegated_user_admin and actor.operational_role='manager' and not actor.technical_admin and public.ech_managed_account(target))) is not true then raise sqlstate 'PT403'; end if;
-  if p_action is null or p_action not in ('read','issue','revoke') or (p_action<>'read' and (p_version is null or p_version<0 or p_operation is null)) then raise sqlstate 'PT400'; end if;
+  if p_action is null or p_action not in ('read','prepare-issue','prepare-revoke','issue','revoke') or (p_action<>'read' and (p_version is null or p_version<0)) or (p_action in ('issue','revoke') and p_operation is null) or (p_action in ('prepare-issue','prepare-revoke') and p_operation is not null) then raise sqlstate 'PT400'; end if;
   perform 1 from public.ech_staff_profiles where staff_id=p_subject for update;
   if not found then raise sqlstate 'PT404'; end if;
   select * into badge from public.ech_badge_demo_tokens where subject_id=p_subject;
   v:=coalesce(badge.version,0);
   if p_action='read' then return jsonb_build_object('version',v,'active',coalesce(badge.active,false)); end if;
+  if p_action in ('prepare-issue','prepare-revoke') then
+    new_operation:=gen_random_uuid();
+    insert into public.ech_badge_demo_preparations values(new_operation,auth.uid(),p_subject,substring(p_action from 9),p_version);
+    return jsonb_build_object('operationId',new_operation);
+  end if;
   -- Serialize equal operation IDs even across different subjects.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_operation::text,0));
+  select * into preparation from public.ech_badge_demo_preparations where operation_id=p_operation;
+  if not found or preparation.actor_id is distinct from auth.uid() or preparation.subject_id is distinct from p_subject or preparation.action is distinct from p_action or preparation.expected_version is distinct from p_version then raise sqlstate 'PT409'; end if;
   select * into receipt from public.ech_badge_demo_receipts where operation_id=p_operation;
   if found then
     if receipt.actor_id<>auth.uid() or receipt.subject_id<>p_subject or receipt.action<>p_action or receipt.expected_version<>p_version then raise sqlstate 'PT409'; end if;
@@ -90,7 +101,31 @@ begin
 end;
 $$;
 revoke all on function public.ech_badge_demo_write(uuid,text,bigint,uuid),public.ech_badge_demo_status(text) from public,anon,authenticated,service_role;
--- Remove hosted default grants as well; abort if inherited privileges differ.
+-- Remove every non-owner table and column grant, including hosted default ACLs.
+-- Revoking named API roles alone does not remove grants to their parent roles.
+do $$ declare x record; begin
+ for x in
+  select distinct c.oid::regclass relation, a.grantee, r.rolname
+  from pg_catalog.pg_class c
+  cross join lateral pg_catalog.aclexplode(c.relacl) a
+  left join pg_catalog.pg_roles r on r.oid=a.grantee
+  where c.oid in ('public.ech_badge_demo_config'::regclass,'public.ech_badge_demo_tokens'::regclass,'public.ech_badge_demo_receipts'::regclass,'public.ech_badge_demo_preparations'::regclass)
+    and a.grantee<>c.relowner
+ loop
+  execute format('revoke all privileges on table %s from %s',x.relation,case when x.grantee=0 then 'PUBLIC' else format('%I',x.rolname) end);
+ end loop;
+ for x in
+  select distinct c.oid::regclass relation, col.attname, a.grantee, r.rolname
+  from pg_catalog.pg_class c join pg_catalog.pg_attribute col on col.attrelid=c.oid and col.attnum>0 and not col.attisdropped
+  cross join lateral pg_catalog.aclexplode(col.attacl) a
+  left join pg_catalog.pg_roles r on r.oid=a.grantee
+  where c.oid in ('public.ech_badge_demo_config'::regclass,'public.ech_badge_demo_tokens'::regclass,'public.ech_badge_demo_receipts'::regclass,'public.ech_badge_demo_preparations'::regclass)
+    and a.grantee<>c.relowner
+ loop
+  execute format('revoke all privileges (%I) on table %s from %s',x.attname,x.relation,case when x.grantee=0 then 'PUBLIC' else format('%I',x.rolname) end);
+ end loop;
+end $$;
+-- Remove hosted function default grants as well; abort if inherited privileges differ.
 do $$ declare x record; begin
  for x in select distinct p.oid::regprocedure routine,r.rolname from pg_catalog.pg_proc p
  cross join lateral pg_catalog.aclexplode(p.proacl) a join pg_catalog.pg_roles r on r.oid=a.grantee
@@ -101,8 +136,11 @@ grant execute on function public.ech_badge_demo_write(uuid,text,bigint,uuid) to 
 grant execute on function public.ech_badge_demo_status(text) to anon,authenticated;
 do $$ declare r text; t text; begin
  foreach r in array array['anon','authenticated','service_role'] loop
-  foreach t in array array['public.ech_badge_demo_config','public.ech_badge_demo_tokens','public.ech_badge_demo_receipts'] loop
-   if has_table_privilege(r,t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') then raise exception 'Unexpected badge table privilege'; end if;
+  foreach t in array array['public.ech_badge_demo_config','public.ech_badge_demo_tokens','public.ech_badge_demo_receipts','public.ech_badge_demo_preparations'] loop
+   if has_table_privilege(r,t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      or has_any_column_privilege(r,t,'SELECT,INSERT,UPDATE,REFERENCES') then
+    raise exception 'Unexpected badge table or column privilege for % on %',r,t;
+   end if;
   end loop;
   if has_function_privilege(r,'public.ech_badge_demo_write(uuid,text,bigint,uuid)','EXECUTE') is distinct from (r='authenticated')
    or has_function_privilege(r,'public.ech_badge_demo_status(text)','EXECUTE') is distinct from (r in ('anon','authenticated'))

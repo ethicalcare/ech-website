@@ -172,7 +172,7 @@
     },
     {
       "file": "migrations/20261204000100_fictional_badge.sql",
-      "sha256": "e56a07f4016b4aac85f76a9cbaf29e82923c6bdf91df00bd9592249f3cb3a488"
+      "sha256": "0d619eeb7f654d49316c17532cbefef90a9d556469369ee1ad0568ba1583b4f7"
     }
   ]
 }
