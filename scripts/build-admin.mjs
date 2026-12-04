@@ -36,4 +36,12 @@ for (const input of Object.keys(result.metafile.inputs)) {
 if (evidence) await writeFile(resolve(evidence), JSON.stringify(result.metafile, null, 2) + '\n');
 const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>Team sign in | Ethical Care at Home</title><link rel="stylesheet" href="/admin/admin.css"></head><body><div id="admin-root"></div><script type="module" src="/admin/admin.js"></script></body></html>\n';
 await writeFile(resolve(output, 'index.html'), html);
-console.log(JSON.stringify({ adminInputs: Object.keys(result.metafile.inputs).length, outputs: Object.values(result.metafile.outputs).map(item => ({ bytes: item.bytes })), legacySeedInputs: 0 }));
+const familyOutput=resolve(root,'dist/family');
+await mkdir(familyOutput,{recursive:true});
+const familyResult=await build({
+  stdin:{contents:`import React from 'react'; import {createRoot} from 'react-dom/client'; import {FamilyPortal} from ${JSON.stringify(resolve(source,'app/shared/FamilyPortal.tsx'))}; createRoot(document.getElementById('family-root')).render(React.createElement(FamilyPortal));`,resolveDir:resolve(source),loader:'tsx'},
+  bundle:true,platform:'browser',format:'esm',target:'es2022',jsx:'automatic',minify:true,outfile:resolve(familyOutput,'family.js'),nodePaths:[resolve(dependencies)],define:{'process.env.NODE_ENV':'"production"'},metafile:true,
+});
+if(Object.keys(familyResult.metafile.inputs).some(input=>/\/seed\.(ts|tsx)$/.test(input)))throw new Error('Legacy seed data entered the family bundle.');
+await writeFile(resolve(familyOutput,'index.html'),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>Family portal | Ethical Care at Home</title></head><body><div id="family-root"></div><script type="module" src="/family/family.js"></script></body></html>\n');
+console.log(JSON.stringify({ adminInputs: Object.keys(result.metafile.inputs).length, familyInputs:Object.keys(familyResult.metafile.inputs).length, outputs: Object.values(result.metafile.outputs).map(item => ({ bytes: item.bytes })), legacySeedInputs: 0 }));

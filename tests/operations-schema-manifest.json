@@ -165,6 +165,10 @@
     {
       "file": "migrations/20261203000700_visit_incidents.sql",
       "sha256": "32e10e606ccf170d8caa9f8e465cd5068858420f7894a981aec0309a4d27d082"
+    },
+    {
+      "file": "migrations/20261203000800_family_portal.sql",
+      "sha256": "daa693e5ae05abf9a5e3c6503bf8d7c5ebda0f59f2078cc02efd3ee28947a8e1"
     }
   ]
 }

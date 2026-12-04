@@ -1,4 +1,5 @@
 'use client';
+import {FamilyInbox} from './FamilyInbox';
 import {StaffProfiles} from './StaffProfiles';
 import {clearVisitTaskResultEntries} from './SharedVisitTaskResults';
 import './admin.css';
@@ -56,6 +57,7 @@ export function AdminWorkspace({ fetcher = fetch, localOperations }: { fetcher?:
   const [profileVisitedBy,setProfileVisitedBy]=useState('');
   useEffect(()=>{if(session?.authenticated && activeView==='staff-profiles')setProfileVisitedBy(session.principal.id);},[session,activeView]);
   useEffect(()=>{if(navigation.view==='operations')setVisitedOperations(true);},[navigation.view]);
+  const familyAvailable=operationsFeatures(session).familyRequests===true;
   const accountsHeading = useRef<HTMLHeadingElement>(null);
   const accountsToggle = useRef<HTMLButtonElement>(null);
   const manageAccounts = can(session, 'users.manage');
@@ -252,6 +254,7 @@ setSelected(record); setCreating(undefined); } } catch { if (ticket === epoch.cu
        onOpenSchedule={()=>changeView('operations','visits')} onMobileOpenSchedule={()=>{mobileChangeView('operations','visits');}}/> : <section className="panel dashboard-card" aria-label="Today schedule"><h2>Today schedule</h2><p>Schedule is unavailable for this workspace. Visits cannot be verified.</p><button ref={retryButtonFocus} type="button" onClick={()=>void retryScheduleAccess()}>Retry account and records</button></section>)}
      {['daily','overview'].includes(navigation.view) && !details && <div className={navigation.view==='daily'?'mobile-hide-daily-stats':''}><SharedRecordCounts inquiries={inquiries} partners={partners} moreInquiries={!!cursors.inquiry} inquiryRead={checking?'checking':inquiriesVerified?'verified':'unavailable'} onOpenInquiries={()=>changeView('leads')} morePartners={!!cursors.partner}/></div>}
      <div hidden={navigation.view !== 'operations'}>{sharedSchedule ? visitedOperations && <SharedScheduleRead session={session} fetcher={fetcher} todayRequest={scheduleTodayRequest} onNavigationHold={setScheduleHeld} active={navigation.view === 'operations' && !accountsOpen}/> : visitedOperations && (localOperations || <section className="panel dashboard-card" aria-label="Schedule unavailable"><h2>Schedule unavailable</h2><p>Live visits cannot be verified for this account. No fictional schedule is shown in the signed-in workspace. Resolve retained work before refreshing account access.</p></section>)}</div>
+     {familyAvailable&&navigation.view==='operations'&&['manager','owner'].includes(session.principal.operationalRole||'')&&<FamilyInbox key={session.principal.id} actor={session.principal.id} role={session.principal.operationalRole!} fetcher={fetcher} active={!accountsOpen}/>}
      {operationsFeatures(session).incidents===true&&navigation.view==='operations'&&session.principal.operationalRole&&session.principal.operationalRole!=='staff'&&<IncidentWorkspace key={'inbox:'+operationsFeatureScope(session)} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={!accountsOpen}/>}
      {operationsFeatures(session).payrollHours===true&&navigation.view==='operations'&&session.principal.operationalRole&&<PayrollHours key={session.principal.id} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={!accountsOpen}/>}
      {navigation.view === 'assessments' && <section className="panel dashboard-card"><h2>Assessments</h2><p>Assessment recording is disabled for this first release. Clinical information must stay in the approved care-record system.</p><button type="button" disabled>Record assessment</button></section>}

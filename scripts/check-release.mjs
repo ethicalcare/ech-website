@@ -98,6 +98,14 @@ for (const path of files) {
         assert(!/<script(?![^>]*src=)[^>]*>[^<]+/i.test(text), "Admin must not contain inline script payloads.");
         continue;
       }
+      if (name === "family/index.html") {
+        assert(output, "Family portal is assembled only after the public website build.");
+        assert(text.includes('<meta name="robots" content="noindex,nofollow,noarchive">'), "Family portal must remain out of search results.");
+        assert(text.includes('<div id="family-root"></div>'), "Family portal mount is missing.");
+        assert(text.includes('src="/family/family.js"'), "Family portal bundle is missing.");
+        assert(!/<script(?![^>]*src=)[^>]*>[^<]+/i.test(text), "Family portal must not contain inline script payloads.");
+        continue;
+      }
       if (name === "404.html") {
         assert(text.includes('<meta name="robots" content="noindex,nofollow,noarchive">'), "The 404 page must remain out of search results.");
         assert(text.includes('<main class="inner-main" id="main">'), "The 404 page must include the main landmark.");
