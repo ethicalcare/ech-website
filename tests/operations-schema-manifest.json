@@ -153,6 +153,10 @@
     {
       "file": "migrations/20261203000400_staff_future_availability.sql",
       "sha256": "ffc105ade9a5787554accadce02cddf375d5214217651684a441732e804aaa5e"
+    },
+    {
+      "file": "migrations/20261203000500_future_availability_conflict_reasons.sql",
+      "sha256": "9c8f789c58dc65b767ebb11ddf4711350b2687ff78837a524add3bbe4be6b0d6"
     }
   ]
 }

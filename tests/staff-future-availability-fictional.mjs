@@ -95,6 +95,7 @@ try{
  let view=read(ownerCtx);
  assert.equal(view.version,3);assert.equal(view.employmentType,'unclassified');assert.equal(view.windows.length,1);
  assert.equal(view.conflicts.length,1);assert.equal(view.conflicts[0].visitId,visit);
+ assert.equal(view.conflicts[0].reason,'unavailable_overlap');
  assert.equal(read(staffCtx).conflicts,null);
  assert.equal(sql(`select status||':'||revision||':'||worker_id from public.ech_schedule_visits where id='${visit}'`),committed);
  const deniedVisit=randomUUID();
@@ -111,6 +112,8 @@ try{
  view=read(ownerCtx);assert.equal(view.employmentType,'part_time');assert.equal(view.version,4);assert.deepEqual(view.conflicts,[]);
  rejected(save(staffCtx,4,'casual',[]),/PT403/);
  sql(save(ownerCtx,4,'casual',[available]));
+ assert.deepEqual(read(ownerCtx).conflicts.map(c=>({id:c.visitId,reason:c.reason})),[{id:visit,reason:'missing_available_coverage'}]);
+ assert.equal(sql(`select status||':'||revision||':'||worker_id from public.ech_schedule_visits where id='${visit}'`),committed);
  rejected(visitInsert(deniedVisit,'2027-01-04 18:00+00','2027-01-04 19:00+00'),/Casual staff needs an available future window/);
  assert.equal(sql(`select status||':'||revision||':'||worker_id from public.ech_schedule_visits where id='${visit}'`),committed);
  console.log('PASS optimistic replacement, strict intervals and conflict resolution retain visit');
@@ -158,7 +161,20 @@ try{
  assert.notEqual(blocked.code,0);assert.match(blocked.errors,/Visit conflicts with future unavailability/);
  assert.equal(sql(`select count(*) from public.ech_schedule_visits where id='${secondVisit}'`),'0');
  assert.equal(read(ownerCtx).version,8);
+ // Acceptance of a not-yet-committed offer must recheck intervening availability.
+ rejected(`update public.ech_schedule_visits set status='Confirmed',revision=revision+1 where id='${firstVisit}'`,/Visit conflicts with future unavailability/);
+ assert.equal(sql(`select status||':'||worker_id from public.ech_schedule_visits where id='${firstVisit}'`),`Assigned:${worker}`);
  assert.equal(sql(`select status from public.ech_schedule_visits where id='${visit}'`),'Confirmed');
+ sql(save(ownerCtx,8,'part_time',[unavailable]));
+ assert.equal(read(ownerCtx).conflicts.find(c=>c.visitId===visit).reason,'unavailable_overlap');
+ rejected(`update public.ech_schedule_visits set status='Assigned',revision=revision+1 where id='${visit}'`,/Visit conflicts with future unavailability/);
+ assert.equal(sql(`select status from public.ech_schedule_visits where id='${visit}'`),'Confirmed');
+ // Starting an accepted visit is a status progression, not a new dispatch.
+ sql(`update public.ech_schedule_visits set status='In progress',revision=revision+1 where id='${visit}'`);
+ assert.equal(sql(`select status||':'||worker_id||':'||extract(epoch from starts_at)::bigint||':'||extract(epoch from ends_at)::bigint from public.ech_schedule_visits where id='${visit}'`),
+   `In progress:${worker}:${Date.parse('2027-01-02T18:30:00Z')/1000}:${Date.parse('2027-01-02T19:30:00Z')/1000}`);
+ assert.equal(read(ownerCtx).conflicts.find(c=>c.visitId===visit).reason,'unavailable_overlap');
+ console.log('PASS accepted visit starts after availability change without moving assignee/time');
  console.log('PASS both advisory-lock interleavings, same-worker reoffer and committed visits');
 }finally{
  if(started){run('pg_ctl',['-D',data,'-m','immediate','-w','stop']);stopped=true;}

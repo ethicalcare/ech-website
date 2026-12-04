@@ -16,7 +16,7 @@ const button=(root,label)=>root.root.findAllByType('button').find(n=>text(n)===l
 const field=(root,label)=>root.root.findAllByProps({'aria-label':label})[0];
 const read=(id,manager,version=0,windows=[],conflicts=[])=>({schema:1,id,version,employmentType:'unclassified',windows,...(manager?{conflicts}:{})});
 const window={start:'2027-01-02T17:00:00.000Z',end:'2027-01-02T19:00:00.000Z',kind:'unavailable'};
-function fixture({manager=false,failSave=false}={}){
+function fixture({manager=false,failSave=false,failRefresh=false}={}){
  const requests=[];let version=0,windows=[],release;
  const hold=new Promise(resolve=>{release=resolve;});
  const fetcher=async(path,opts)=>{
@@ -24,10 +24,13 @@ function fixture({manager=false,failSave=false}={}){
   requests.push({path,method:opts.method,body,credentials:opts.credentials});
   if(url.pathname.endsWith('/memberships'))return Response.json({items:[A,B].map(userId=>({userId,displayName:userId===A?'Fictional A':'Fictional B',active:true,operationalRole:'staff'}))});
   if(url.searchParams.get('view')==='pending')return Response.json({schema:1,pending:false});
-  if(url.searchParams.get('view')==='futureAvailability')return Response.json(read(url.searchParams.get('id'),manager,version,windows,manager&&windows.length?[{visitId:'10000000-0000-4000-8000-000000000004',status:'Confirmed',start:window.start,end:window.end}]:[]));
+  if(url.searchParams.get('view')==='futureAvailability'){
+   if(failRefresh&&version>0)throw Error('Read failed after save');
+   return Response.json(read(url.searchParams.get('id'),manager,version,windows,manager&&windows.length?[{visitId:'10000000-0000-4000-8000-000000000004',status:'Confirmed',start:window.start,end:window.end,reason:'unavailable_overlap'}]:[]));
+  }
   if(body?.action==='futureAvailability'){
    if(failSave){await hold;throw Error('Network confirmation lost');}
-   version++;windows=body.windows;return Response.json({schema:1,id:body.id,status:'saved',version});
+   version++;windows=body.windows;return Response.json({...read(body.id,manager,version,windows,manager&&windows.length?[{visitId:'10000000-0000-4000-8000-000000000004',status:'Confirmed',start:window.start,end:window.end,reason:'unavailable_overlap'}]:[]),status:'saved'});
   }
   if(body?.action==='save')return Response.json({schema:1,status:'saved',profile:{...profile(A),revision:2},pending:null});
   return Response.json({schema:1,profile:manager?profile(url.searchParams.get('id')):((({management,...rest})=>rest)(profile(A))),pending:null});
@@ -76,6 +79,22 @@ test('manager classifies and sees committed conflicts without changing visits; f
  }finally{f.release();if(root)await act(async()=>root.unmount());}
 });
 
+test('manager keeps confirmed conflict reasons when optional refresh fails after save',async()=>{
+ globalThis.IS_REACT_ACT_ENVIRONMENT=true;const f=fixture({manager:true,failRefresh:true});let root;
+ try{
+  await act(async()=>{root=create(React.createElement(StaffProfiles,{session:session(M,true),fetcher:f.fetcher}));});
+  await act(async()=>button(root,'Fictional A').props.onClick());
+  await act(async()=>button(root,'Add future window').props.onClick());
+  await act(async()=>field(root,'Future window 1 start').props.onChange({target:{value:'2027-01-02T10:00'}}));
+  await act(async()=>field(root,'Future window 1 end').props.onChange({target:{value:'2027-01-02T12:00'}}));
+  await act(async()=>field(root,'Future window 1 type').props.onChange({target:{value:'unavailable'}}));
+  await act(async()=>{await root.root.findAllByType('form').find(n=>n.props['aria-label']==='Future availability form').props.onSubmit({preventDefault(){}});});
+  const markup=JSON.stringify(root.toJSON());
+  assert.match(markup,/Saved, but conflicts could not be refreshed/);
+  assert.match(markup,/Overlaps an unavailable window/);
+  assert.match(markup,/10000000-0000-4000-8000-000000000004/);
+ }finally{if(root)await act(async()=>root.unmount());}
+});
 test('manager conflict display uses authenticated read and retains selected profile editor',async()=>{
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;const f=fixture({manager:true});let root;
  try{
@@ -87,6 +106,7 @@ test('manager conflict display uses authenticated read and retains selected prof
   await act(async()=>field(root,'Future window 1 type').props.onChange({target:{value:'unavailable'}}));
   await act(async()=>{await root.root.findAllByType('form').find(n=>n.props['aria-label']==='Future availability form').props.onSubmit({preventDefault(){}});});
   assert.match(JSON.stringify(root.toJSON()),/10000000-0000-4000-8000-000000000004/);
+  assert.match(JSON.stringify(root.toJSON()),/Overlaps an unavailable window/);
   assert.equal(field(root,'Availability').props.value,'Original');
  }finally{if(root)await act(async()=>root.unmount());}
 });

@@ -5,7 +5,7 @@ import {reportLocalTime,reportUtcTime} from './visit-time';
 type Kind='available'|'unavailable';
 type Employment='unclassified'|'full_time'|'part_time'|'casual';
 type Window={start:string;end:string;kind:Kind};
-type Conflict={visitId:string;status:string;start:string;end:string};
+type Conflict={visitId:string;status:string;start:string;end:string;reason:'unavailable_overlap'|'missing_available_coverage'};
 type View={version:number;employmentType:Employment;windows:Window[];conflicts:Conflict[]|null};
 const employment:Employment[]=['unclassified','full_time','part_time','casual'];
 const instant=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
@@ -13,7 +13,7 @@ function parse(data:unknown,manager:boolean,id:string):View {
  if(!data||typeof data!=='object')throw Error('Invalid future availability response.');
  const row=data as Record<string,unknown>;
  if(row.schema!==1||row.id!==id||!Number.isSafeInteger(row.version)||(row.version as number)<0||!employment.includes(row.employmentType as Employment)||!Array.isArray(row.windows)||row.windows.length>100||!row.windows.every((w:Window)=>w&&instant(w.start)&&instant(w.end)&&w.start<w.end&&['available','unavailable'].includes(w.kind))||
-   (manager? !Array.isArray(row.conflicts)||!row.conflicts.every((c:Conflict)=>c&&typeof c.visitId==='string'&&typeof c.status==='string'&&instant(c.start)&&instant(c.end)) : row.conflicts!==undefined))throw Error('Invalid future availability response.');
+   (manager? !Array.isArray(row.conflicts)||!row.conflicts.every((c:Conflict)=>c&&typeof c.visitId==='string'&&typeof c.status==='string'&&instant(c.start)&&instant(c.end)&&['unavailable_overlap','missing_available_coverage'].includes(c.reason)) : row.conflicts!==undefined))throw Error('Invalid future availability response.');
  return {...row,conflicts:manager?row.conflicts:null} as View;
 }
 const local=(view:View)=>view.windows.map(w=>({...w,start:reportLocalTime(w.start).slice(0,16),end:reportLocalTime(w.end).slice(0,16)}));
@@ -45,7 +45,8 @@ export function StaffFutureAvailability({id,manager,fetcher=fetch}:{id:string;ma
    const receipt=await request({action:'futureAvailability',id,expectedVersion:saved.version,employmentType:manager?classification:saved.employmentType,windows});
    if(receipt?.schema!==1||receipt.id!==id||receipt.status!=='saved'||receipt.version!==saved.version+1)throw Error('Save receipt could not be confirmed.');
    if(generation.current!==epoch)return;
-   setSaved({...saved,version:receipt.version,employmentType:manager?classification:saved.employmentType,windows});setMessage('Future availability saved.');
+   const confirmed=parse(receipt,manager,id);
+   setSaved(confirmed);setMessage('Future availability saved.');
    // A separate read shows manager conflicts without replacing any edits made meanwhile.
    try{const latest=parse(await request(),manager,id);if(generation.current===epoch&&latest.version===receipt.version)setSaved(latest);}catch{if(generation.current===epoch)setMessage('Saved, but conflicts could not be refreshed.');}
   }catch{if(generation.current===epoch){setUncertain(true);setMessage('Save could not be confirmed. Your draft is retained. Inspect the saved state before taking another action.');}}
@@ -70,7 +71,7 @@ export function StaffFutureAvailability({id,manager,fetcher=fetch}:{id:string;ma
     <button type="submit">{busy?'Saving…':'Save future availability'}</button>
    </fieldset></form>
    {uncertain&&<><button type="button" disabled={busy} onClick={()=>void inspect()}>Inspect saved availability</button>{inspection&&<><p>Saved version {inspection.version}; {inspection.windows.length} saved windows. This snapshot does not identify which request wrote them.</p><button type="button" disabled={busy} onClick={()=>{setSaved(inspection);setDraft(local(inspection));setClassification(inspection.employmentType);setUncertain(false);setInspection(undefined);setMessage('Draft replaced with inspected saved state.');}}>Discard draft and use inspected state</button></>}</>}
-   {manager&&<section aria-label="Future availability conflicts"><h4>Committed visit conflicts</h4>{saved.conflicts?.length?<ul>{saved.conflicts.map(c=><li key={c.visitId}>{c.status} visit {c.visitId}: {reportLocalTime(c.start)}–{reportLocalTime(c.end)} Vancouver. Arrange coverage separately; this does not change the visit.</li>)}</ul>:<p>No conflicts reported.</p>}</section>}
+   {manager&&<section aria-label="Future availability conflicts"><h4>Committed visit conflicts</h4>{saved.conflicts?.length?<ul>{saved.conflicts.map(c=><li key={c.visitId}>{c.status} visit {c.visitId}: {reportLocalTime(c.start)}–{reportLocalTime(c.end)} Vancouver. {c.reason==='unavailable_overlap'?'Overlaps an unavailable window.':'Casual staff has no available window covering this visit.'} Arrange coverage separately; this does not change the visit.</li>)}</ul>:<p>No conflicts reported.</p>}</section>}
   </>:<button type="button" onClick={()=>{const epoch=++generation.current;setLoading(true);setMessage('');void request().then(data=>{const view=parse(data,manager,id);if(generation.current===epoch){setSaved(view);setDraft(local(view));setClassification(view.employmentType);setLoading(false);}}).catch(e=>{if(generation.current===epoch){setMessage(e instanceof Error?e.message:'Could not load.');setLoading(false);}});}}>Retry future availability</button>}
   {message&&<p role="status">{message}</p>}
  </section>;

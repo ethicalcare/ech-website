@@ -4,7 +4,7 @@ import {handleAdmin} from '../lib/admin/handler.js';
 const id='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222',visit='33333333-3333-4333-8333-333333333333';
 const env={ADMIN_ORIGIN:'https://example.invalid',SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',SUPABASE_PUBLISHABLE_KEY:'fictional-key'};
 const win={start:'2090-01-02T18:00:00.000Z',end:'2090-01-02T20:00:00.000Z',kind:'unavailable'};
-const conflict={visitId:visit,status:'Confirmed',start:'2090-01-02T18:30:00.000Z',end:'2090-01-02T19:30:00.000Z'};
+const conflict={visitId:visit,status:'Confirmed',start:'2090-01-02T18:30:00.000Z',end:'2090-01-02T19:30:00.000Z',reason:'unavailable_overlap'};
 const body=(extra={})=>({action:'futureAvailability',id,expectedVersion:0,employmentType:'unclassified',windows:[win],...extra});
 const req=(method='GET',path=`?id=${id}&view=futureAvailability`,payload)=>new Request(env.ADMIN_ORIGIN+'/api/admin/staff-profile'+path,{method,headers:{cookie:'__Host-ech-access=fictional',...(method==='POST'?{origin:env.ADMIN_ORIGIN,'content-type':'application/json'}:{})},...(method==='POST'?{body:JSON.stringify(payload)}:{})});
 function fixture(role='staff',options={}){
@@ -34,6 +34,15 @@ test('staff default read excludes manager-only conflicts and unknown database fi
 test('manager sees conflicting preserved visit only after scoped RPC, canonicalized timestamps',async()=>{
  const f=fixture('manager',{read:()=>({version:1,employmentType:'part_time',windows:[{start:'2090-01-02T18:00:00+00:00',end:'2090-01-02T20:00:00+00:00',kind:'unavailable'}],conflicts:[{...conflict,start:'2090-01-02T18:30:00+00:00'}],secret:'private'})});
  const result=await(await f.run()).json();assert.deepEqual(result,{schema:1,id,version:1,employmentType:'part_time',windows:[win],conflicts:[conflict]});
+});
+test('manager sees missing casual coverage reason and rejects unknown reasons without leaking them to staff',async()=>{
+ const missing={...conflict,reason:'missing_available_coverage'};
+ const manager=fixture('manager',{read:()=>({version:1,employmentType:'casual',windows:[],conflicts:[missing]})});
+ assert.deepEqual((await(await manager.run()).json()).conflicts,[missing]);
+ const invalid=fixture('manager',{read:()=>({version:1,employmentType:'casual',windows:[],conflicts:[{...missing,reason:'private'}]})});
+ assert.equal((await invalid.run()).status,502);
+ const staff=fixture('staff',{read:()=>({version:1,employmentType:'casual',windows:[],conflicts:[missing]})});
+ assert.equal((await staff.run()).status,200);assert.equal('conflicts' in await(await staff.run()).json(),false);
 });
 test('staff save pins classification, verifies receipt and reads back the exact replacement',async()=>{
  const f=fixture(),response=await f.run('POST','',body());assert.equal(response.status,200);
