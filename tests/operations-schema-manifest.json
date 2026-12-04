@@ -161,6 +161,10 @@
     {
       "file": "migrations/20261203000600_payroll_hours.sql",
       "sha256": "1afb0e2a4020774736d1eb98d253d7f6f6346b4fc3c04fc67c6e6638a2700333"
+    },
+    {
+      "file": "migrations/20261203000700_visit_incidents.sql",
+      "sha256": "32e10e606ccf170d8caa9f8e465cd5068858420f7894a981aec0309a4d27d082"
     }
   ]
 }

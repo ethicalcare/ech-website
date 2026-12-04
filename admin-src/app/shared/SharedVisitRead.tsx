@@ -8,6 +8,7 @@ import {scheduleLabel} from './schedule-window';
 import type {VisitLeaveState} from './SharedVisitActions';
 import {createCompletedTaskHistoryClient} from './completed-task-history-client';
 import {SharedVisitReport} from './SharedVisitReport';
+import {IncidentWorkspace} from './IncidentWorkspace';
 import {createVisitReportClient} from './visit-report-client';
 import {createWorkHoursClient} from './work-hours-client';
 import {useEffect,useMemo,useState,useRef,useLayoutEffect} from 'react';
@@ -15,7 +16,7 @@ import {createVisitDetailClient,type VisitDetail} from './visit-detail-client';
 import type {ScheduleIdentity,ScheduleVisit} from './schedule-client';
 
 // Parent keys this view by account/role/feature scope and visit revision.
-export function SharedVisitRead({actor,role,visit,clientName,fetcher,onClose,onVerificationFailure,active=true,staff=[],schedulingEnabled=false,actionsEnabled=false,onConfirmed,onLeaveStateChange,tasksEnabled=false,attendanceEnabled=false,scope=""}:{tasksEnabled?:boolean;attendanceEnabled?:boolean;scope?:string;actor:string;role:'owner'|'manager'|'staff';visit:ScheduleVisit;clientName?:string;fetcher:typeof fetch;onClose:()=>void;onVerificationFailure?:()=>void;active?:boolean;staff?:ScheduleIdentity[];schedulingEnabled?:boolean;actionsEnabled?:boolean;onConfirmed?:(visit:ScheduleVisit)=>void;onLeaveStateChange?:(state:VisitLeaveState)=>void}){
+export function SharedVisitRead({actor,role,visit,clientName,fetcher,onClose,onVerificationFailure,active=true,staff=[],schedulingEnabled=false,actionsEnabled=false,onConfirmed,onLeaveStateChange,tasksEnabled=false,attendanceEnabled=false,incidentsEnabled=false,scope=""}:{tasksEnabled?:boolean;attendanceEnabled?:boolean;incidentsEnabled?:boolean;scope?:string;actor:string;role:'owner'|'manager'|'staff';visit:ScheduleVisit;clientName?:string;fetcher:typeof fetch;onClose:()=>void;onVerificationFailure?:()=>void;active?:boolean;staff?:ScheduleIdentity[];schedulingEnabled?:boolean;actionsEnabled?:boolean;onConfirmed?:(visit:ScheduleVisit)=>void;onLeaveStateChange?:(state:VisitLeaveState)=>void}){
  const loadCompletedHistory=useMemo(()=>createCompletedTaskHistoryClient(fetcher,actor,role),[fetcher,actor,role]);
  const heading=useRef<HTMLHeadingElement|null>(null);
  const focused=useRef(false);
@@ -72,6 +73,7 @@ export function SharedVisitRead({actor,role,visit,clientName,fetcher,onClose,onV
    {detail.fields.contact&&<section aria-label="Visit logistics contact"><h4>Visit logistics contact</h4><p>{detail.fields.contact.name}</p><p>{detail.fields.contact.phone||'Phone not provided'}</p></section>}
    {attendanceEnabled&&<VisitAttendance key={"attendance:"+key} visit={visit} actor={actor} role={role} fetcher={fetcher}/>}
    <p>Contact authority is unknown. Do not infer consent or decision-making authority.</p><p>Allergy status is unknown. Absence of information does not mean no allergies.</p>
+   {incidentsEnabled&&role==='staff'&&<IncidentWorkspace key={'incidents:'+key} actor={actor} role={role} visitId={visit.id} fetcher={fetcher} active={active}/>}
    <button type="button" aria-expanded={reportOpen} onClick={()=>{if(!reportOpen)setReportVersion(null);setReportOpen(!reportOpen);}}>{reportOpen?'Hide report history':'View report history'}</button>
    {reportOpen&&<SharedVisitReport key={"report:"+key} showReportedElapsed={role==='owner'||role==='manager'} workHours={visit.status==='Completed'?workHours:undefined} careReviewTarget={visit.status==='Completed'&&actionsEnabled&&(role==='owner'||role==='manager')?'care-report-actions-'+visit.id:undefined} visitId={visit.id} visitRevision={visit.revision} load={loadReport} loadCompletedHistory={visit.status==='Completed'?loadCompletedHistory:undefined} onVerificationFailure={()=>{setState({key,error:"Visit access could not be verified. Reload the schedule."});setReportOpen(false);setReportVersion(null);onVerificationFailure?.();}} selectedVersion={reportVersion} onSelectedVersionChange={setReportVersion}/>}
   </>}
