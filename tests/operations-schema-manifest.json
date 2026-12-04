@@ -169,6 +169,10 @@
     {
       "file": "migrations/20261203000800_family_portal.sql",
       "sha256": "daa693e5ae05abf9a5e3c6503bf8d7c5ebda0f59f2078cc02efd3ee28947a8e1"
+    },
+    {
+      "file": "migrations/20261204000100_fictional_badge.sql",
+      "sha256": "e56a07f4016b4aac85f76a9cbaf29e82923c6bdf91df00bd9592249f3cb3a488"
     }
   ]
 }

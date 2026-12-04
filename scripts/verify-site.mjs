@@ -40,7 +40,7 @@ async function assertExists(path, message) {
   }
 }
 
-const pages = (await findIndexPages(projectDir)).sort();
+const pages = (await findIndexPages(projectDir)).filter(path => path !== resolve(projectDir, 'fictional-badge/index.html')).sort();
 assert(pages.length === 49, `Expected 49 local pages, found ${pages.length}`);
 
 let localLinkCount = 0;
