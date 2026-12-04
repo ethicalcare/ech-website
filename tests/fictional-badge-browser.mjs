@@ -41,7 +41,10 @@ try {
      const token=JSON.parse(options.body).p_token;assert.match(token,/^[0-9a-f]{64}$/);
      return new Response(JSON.stringify(status(token)),{headers:{'content-type':'application/json'}});
     });
-    res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());return;
+    const body=await response.text();const projection=JSON.parse(body);
+    assert.deepEqual(Object.keys(projection),['status']);
+    assert.ok(['active','invalid','unavailable'].includes(projection.status));
+    res.writeHead(response.status,Object.fromEntries(response.headers));res.end(body);return;
    }
    const file=req.url==='/fictional-badge/'?'site/fictional-badge/index.html':req.url==='/fictional-badge/scan.js'?'site/fictional-badge/scan.js':null;
    if(!file){res.writeHead(404).end();return;}
@@ -53,6 +56,8 @@ try {
  try {
   browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
   const page=await browser.newPage();const base=`http://127.0.0.1:${server.address().port}/fictional-badge/`;
+  const observed=[];
+  page.on('response', response=>{if(response.url().endsWith('/api/fictional-badge-status')) observed.push(response);});
   const expectStatus=async text=>{await page.waitForFunction(t=>document.querySelector('#status')?.textContent===t,text,{timeout:10000});};
   const first=issue();const url=base+'#'+first;
   const response=await page.goto(url);assert.equal(response.headers()['cache-control'],'no-store');await expectStatus('Active fictional badge.');
@@ -66,6 +71,11 @@ try {
   await page.goto(base+'#'+second);await expectStatus('Active fictional badge.');
   unavailable=true;await page.locator('#recheck').click();await expectStatus('Status unavailable.');unavailable=false;
   await page.goto(url);await expectStatus('Invalid badge link.');
-  console.log('PASS same browser: issue, active, revoke, reload same link invalid, invalid token, reissue active, old link invalid; page/API no-store');
+  assert.ok(observed.length>=6, 'each lifecycle check reaches the status endpoint');
+  for(const response of observed){
+   assert.equal(response.request().method(),'POST');
+   assert.equal(response.headers()['cache-control'],'no-store');
+  }
+  console.log('PASS same browser: issue, active, revoke, reload same link invalid, invalid token, reissue active, old link invalid; every observed API response no-store and status-only');
  } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 } finally {if(started)run('pg_ctl',['-D',data,'-m','immediate','-w','stop']);else {try{console.error(readFileSync(join(root,'log'),'utf8'));}catch{}} rmSync(root,{recursive:true,force:true});}
