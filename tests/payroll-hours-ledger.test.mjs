@@ -60,6 +60,7 @@ test('rejects fabricated durations, untrusted roles, stale decisions, duplicates
  assert.throws(()=>submitWorkedHours(staff,{...submission,submittedAt:'2099-11-20T10:00:00.000Z'}),{code:'future_work'});
  const pending=submitWorkedHours(staff,submission);
  assert.throws(()=>decideWorkedHours(manager,pending,{...decision,approvedPayableMinutes:90}),{code:'payable_unverified'});
+ assert.throws(()=>decideWorkedHours(manager,pending,{...decision,decidedAt:'2099-11-20T11:00:00.000Z'}),{code:'invalid_decision_time'});
  assert.throws(()=>report([pending,pending]),{code:'duplicate_record'});
  assert.throws(()=>summarizeHours(staff,[pending],{timeZone:'UTC'}),{code:'forbidden'});
  assert.throws(()=>summarizeHours(manager,[pending],{timeZone:'Not/AZone'}),{code:'invalid_time_zone'});
