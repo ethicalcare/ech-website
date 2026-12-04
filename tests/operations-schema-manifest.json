@@ -137,6 +137,22 @@
     {
       "file": "migrations/20261119000100_staff_profile_authenticated_boundary.sql",
       "sha256": "41d1219e8e7ca3848f3f1a73ebcc2a3c75dc2c91fc3a349769fc5cc1704f183c"
+    },
+    {
+      "file": "migrations/20261203000100_availability_conflicts.sql",
+      "sha256": "e0be258187da5b6a548226fe36c2b1c6f2bef3846a6363e301fb16834bec8486"
+    },
+    {
+      "file": "migrations/20261203000200_staff_profile_schedule_vacation.sql",
+      "sha256": "3fa25cf0a75bee8202f37993940e78decd9800b578751c259f5d500c56844a1a"
+    },
+    {
+      "file": "migrations/20261203000300_visit_offers.sql",
+      "sha256": "cefdc093b0b18b23432a704fe5f3da9a1aeac643daedecdab208d4acd5cc00dc"
+    },
+    {
+      "file": "migrations/20261203000400_staff_future_availability.sql",
+      "sha256": "ffc105ade9a5787554accadce02cddf375d5214217651684a441732e804aaa5e"
     }
   ]
 }

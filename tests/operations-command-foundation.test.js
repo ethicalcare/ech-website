@@ -20,7 +20,6 @@ const series={schema:1,operationId:id(10),membershipRevision:5,command:{type:'cr
  occurrences:recurrenceIntervals('2026-11-20T10:00:00.000','2026-11-20T11:00:00.000','daily',2).map((x,i)=>({...x,operationId:id(11+i),visitId:id(21+i)}))}};
 const scheduleResult=status=>({visit:visit(status),receipt:{operationId:id(1),expectedRevision:3,revision:4}});
 const cases=[
- {name:'assignment',fn:commitScheduleCommand,request:assignment,role:'manager',rpc:'ech_operations_visit_commit',result:()=>scheduleResult('Assigned')},
  {name:'start',fn:commitVisitAction,request:start,role:'staff',rpc:'ech_operations_visit_commit',result:()=>scheduleResult('In progress')},
  {name:'review',fn:commitVisitAction,request:review,role:'manager',rpc:'ech_operations_visit_report_commit',result:()=>({operationId:id(1),visitId:id(2),visitRevision:3,reportRevision:2,reportVersion:0,action:'review',recordedAt:'2026-11-02T18:00:00.000Z'})},
  {name:'recurrence',fn:commitScheduleRecurrence,request:series,role:'manager',rpc:'ech_operations_series_commit',result:()=>({visits:series.command.occurrences.map(o=>({id:o.visitId,clientId:id(3),workerId:null,service:'Home support',start:o.start,end:o.end,status:'Open',revision:1})),receipt:{operationId:id(10),count:2}})},

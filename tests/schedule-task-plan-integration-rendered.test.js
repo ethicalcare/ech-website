@@ -31,7 +31,7 @@ test('manager explicitly selects exact task plan, saves and reopens a single com
   }
   if(url.endsWith('?scheduling=1')&&options.method==='POST'){
    const request=JSON.parse(options.body);assert.deepEqual(request,draft.request,'reserve precedes creation with exact same request');creationCount++;const c=request.command;
-   created={id:request.visitId,clientId:client,workerId:c.workerId,service:c.service,start:c.start,end:c.end,status:'Assigned',revision:1};
+   assert.equal(c.workerId,null,'creation stays Open until a separate offer');created={id:request.visitId,clientId:client,workerId:null,service:c.service,start:c.start,end:c.end,status:'Open',revision:1};
    draft={...draft,state:'committed',result:{visit:created,receipt:{operationId:request.operationId,expectedRevision:0,revision:1}}};
    throw new Error('Fictional response lost after commit');
   }
@@ -62,24 +62,24 @@ test('manager explicitly selects exact task plan, saves and reopens a single com
   const submit=()=>root.root.findByType('form').props.onSubmit({preventDefault(){}});
   const wrote=()=>calls.some(c=>c.options.method==='POST'&&(c.url.endsWith('?scheduling=1')||c.url.includes('creationDraft=1')&&JSON.parse(c.options.body).action==='reserve'));
   await act(async()=>{button('Review saved care-task plan').props.onClick();submit();});
-  assert.equal(button('Create shared visit').props.disabled,true);assert.equal(wrote(),false);
-  await change('worker',worker);await change('start','2026-11-20T10:00');await change('end','2026-11-20T11:00');
+  assert.equal(button('Create Open visit').props.disabled,true);assert.equal(wrote(),false);
+  await change('start','2026-11-20T10:00');await change('end','2026-11-20T11:00');
   await act(async()=>submit());assert.equal(wrote(),false);
   await act(async()=>finishFirstRead(Response.json({error:{code:'unavailable'}},{status:503})));
-  assert.equal(button('Create shared visit').props.disabled,true);
+  assert.equal(button('Create Open visit').props.disabled,true);
   await act(async()=>submit());assert.equal(wrote(),false);
   await act(async()=>button('Refresh reviewed sources').props.onClick());
   await change('source',client);
-  assert.equal(button('Create shared visit').props.disabled,true);
+  assert.equal(button('Create Open visit').props.disabled,true);
   await act(async()=>submit());assert.equal(wrote(),false);
   await act(async()=>button('Review saved care-task plan').props.onClick());
-  assert.equal(button('Create shared visit').props.disabled,true);
+  assert.equal(button('Create Open visit').props.disabled,true);
   await act(async()=>submit());assert.equal(wrote(),false);
   assert.match(JSON.stringify(root.toJSON()),/Review visit instructions/);
   assert.doesNotMatch(JSON.stringify(root.toJSON()),new RegExp(planToken));
   await act(async()=>button('Use this plan for the visit').props.onClick());
   assert.ok(root.root.findAllByType('p').some(p=>p.props.children?.[0]==='Selected task plan: instruction version '&&p.props.children?.[1]===1));
-  await change('worker',worker);await change('start','2026-11-20T10:00');await change('end','2026-11-20T11:00');
+  await change('start','2026-11-20T10:00');await change('end','2026-11-20T11:00');
   const unload=new Event('beforeunload',{cancelable:true});window.dispatchEvent(unload);assert.equal(unload.defaultPrevented,true);
   await act(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
   assert.equal(creationCount,1);assert.equal(draft.state,'committed');assert.match(JSON.stringify(root.toJSON()),/outcome is still unknown/);

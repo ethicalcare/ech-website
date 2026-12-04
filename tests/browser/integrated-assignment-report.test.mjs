@@ -5,12 +5,12 @@ import {chromium} from 'playwright-core';
 
 // A single in-memory fictional provider is shared by three isolated browser sessions.
 // This exercises the shipped UI and its wire protocol, not production authorization.
-test('manager assigns, worker reports on phone, manager reloads, other worker is denied', {timeout:120000}, async()=>{
+test('manager offers, worker accepts and reports on phone, manager reloads, other worker is denied', {timeout:120000}, async()=>{
   const origin='https://ech-fixture.invalid';
   const manager='10000000-0000-4000-8000-000000000001', worker='10000000-0000-4000-8000-000000000002', other='10000000-0000-4000-8000-000000000003';
   const client='20000000-0000-4000-8000-000000000001', id='30000000-0000-4000-8000-000000000001';
   let visit={id,clientId:client,workerId:null,service:'Home support',start:'2026-01-15T18:00:00.000Z',end:'2026-01-15T19:00:00.000Z',status:'Open',revision:1};
-  let report=null; const writes=[], reads=[], rosters=[], unexpected=[], errors=[];
+  let report=null, offer=null; const writes=[], reads=[], rosters=[], unexpected=[], errors=[];
   const assets=new Map(await Promise.all([['/admin/','index.html','text/html'],['/admin/admin.js','admin.js','text/javascript'],['/admin/admin.css','admin.css','text/css']].map(async([path,file,contentType])=>[path,{contentType,body:await readFile(new URL('../../dist/admin/'+file,import.meta.url))}])));
   const browser=await chromium.launch({headless:true});
   async function open(actor,role){
@@ -25,11 +25,27 @@ test('manager assigns, worker reports on phone, manager reloads, other worker is
       if(['/api/admin/inquiries','/api/admin/partners'].includes(url.pathname)&&role==='manager')return json({schema:1,mode:'shared',items:[],nextCursor:null});
       if(url.pathname!=='/api/admin/operations'||h['x-ech-schedule-actor']!==actor||h['x-ech-schedule-role']!==role){unexpected.push(req.method()+' '+url.pathname+url.search);return route.abort();}
       reads.push({actor,method:req.method(),query:url.search});
+      if(q.has('visitOffer')&&req.method()==='GET'){
+        assert.equal(q.get('visitId'),id);assert.equal(q.get('membershipRevision'),'7');
+        if(role==='staff'&&visit.workerId!==actor)return json({error:{code:'forbidden'}},403);
+        return json({schema:1,visitId:id,offer:offer&&{...offer,visitId:id}});
+      }
       if(req.method()==='POST'){
         const body=req.postDataJSON(), c=body.command;
         assert.equal(body.visitId,id); assert.equal(body.visitRevision,visit.revision); assert.equal(body.membershipRevision,7);
-        if(c.type==='assign'&&actor===manager){assert.equal(c.workerId,worker);visit={...visit,workerId:worker,status:'Assigned',revision:visit.revision+1};writes.push(c.type);return json({visit,receipt:{operationId:body.operationId,expectedRevision:body.visitRevision,revision:visit.revision}});}
-        if(c.type==='confirm'&&actor===worker){visit={...visit,status:'Confirmed',revision:visit.revision+1};writes.push(c.type);return json({visit,receipt:{operationId:body.operationId,expectedRevision:body.visitRevision,revision:visit.revision}});}
+        if(q.has('visitOffer')){
+          assert.equal(body.schema,1);assert.equal(q.get('visitOffer'),'1');
+          if(c.type==='offer'&&actor===manager){
+            assert.equal(c.workerId,worker);assert.equal(c.deadline,'2026-01-15T17:30:00.000Z');
+            assert.equal(visit.status,'Open');assert.equal(offer,null);
+            offer={id:body.operationId,workerId:worker,deadline:c.deadline,status:'pending'};
+            visit={...visit,workerId:worker,status:'Assigned',revision:visit.revision+1};writes.push(c.type);
+          }else if(c.type==='accept_offer'&&actor===worker){
+            assert.equal(c.offerId,offer?.id);assert.equal(offer.status,'pending');
+            offer=null;visit={...visit,status:'Confirmed',revision:visit.revision+1};writes.push(c.type);
+          }else return json({error:{code:'forbidden'}},403);
+          return json({offerId:c.type==='offer'?body.operationId:c.offerId,visit,receipt:{operationId:body.operationId,expectedRevision:body.visitRevision,revision:visit.revision}});
+        }
         if((c.type==='start'||c.type==='submit')&&actor===worker){
           visit={...visit,status:c.type==='start'?'In progress':'Completed',revision:visit.revision+1};writes.push(c.type);
           const receipt={schema:1,operationId:body.operationId,visitId:id,visitRevision:visit.revision,reportRevision:c.type==='start'?null:1,reportVersion:c.type==='start'?null:0,action:c.type,recordedAt:c.type==='start'?null:'2026-01-15T19:01:00.000Z'};
@@ -49,23 +65,25 @@ test('manager assigns, worker reports on phone, manager reloads, other worker is
       unexpected.push(req.method()+' '+url.pathname+url.search);return route.abort();
     });
     const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
-    await page.clock.setFixedTime(new Date('2026-01-15T19:05:00.000Z'));
+    await page.clock.setFixedTime(new Date('2026-01-15T17:05:00.000Z'));
     await page.goto(origin+'/admin/?view=operations',{waitUntil:'domcontentloaded'});return {page,context};
   }
   try{
     const m=await open(manager,'manager');
     await m.page.getByRole('button',{name:/^View visit details for Fictional Ada,/}).first().tap();
     let panel=m.page.getByRole('region',{name:'Selected visit details',exact:true});
-    await panel.getByLabel('Action',{exact:true}).selectOption('assign');
-    await panel.getByLabel('Staff member',{exact:true}).selectOption(worker);
-    await panel.getByLabel('Operational reason',{exact:true}).fill('Fictional assignment');
-    await panel.getByRole('button',{name:'Save schedule change',exact:true}).tap();
-    await panel.getByText('Waiting for the assigned worker to confirm this visit. Managers can review or change the assignment; this view does not confirm on the worker’s behalf.',{exact:true}).waitFor();
+    const offerForm=panel.getByRole('group',{name:'Offer this visit',exact:true});
+    await offerForm.getByLabel('Staff member',{exact:true}).selectOption(worker);
+    await offerForm.getByLabel('Response deadline · Vancouver',{exact:true}).fill('2026-01-15T09:30');
+    await offerForm.getByRole('button',{name:'Send offer',exact:true}).tap();
+    await panel.getByText(/Offer pending for Fictional worker until 2026-01-15T17:30:00.000Z/).waitFor();
     assert.equal(visit.workerId,worker);assert.equal(visit.status,'Assigned');
     const w=await open(worker,'staff');
     await w.page.getByRole('region',{name:'My day',exact:true}).getByRole('button',{name:'Open current visit',exact:true}).tap();
     panel=w.page.getByRole('region',{name:'Selected visit details',exact:true});
-    await panel.getByRole('button',{name:'Confirm assignment',exact:true}).tap();
+    await panel.getByRole('button',{name:'Accept offer',exact:true}).tap();
+    await panel.getByRole('region',{name:'Selected visit assignment',exact:true}).getByText('Confirmed',{exact:true}).waitFor();
+    await w.page.clock.setFixedTime(new Date('2026-01-15T19:05:00.000Z'));
     await panel.getByRole('button',{name:'Request visit start',exact:true}).tap();
     await panel.getByLabel('Outcome reported',{exact:true}).selectOption('completed');
     await panel.getByLabel(/^Factual summary/).fill('Fictional meal prepared.');
@@ -85,7 +103,7 @@ test('manager assigns, worker reports on phone, manager reloads, other worker is
 
     await panel.getByRole('button',{name:'Submit report',exact:true}).tap();
     await panel.getByRole('region',{name:'Selected visit assignment',exact:true}).getByText('Completed',{exact:true}).waitFor();
-    assert.deepEqual(writes,['assign','confirm','start','submit']);
+    assert.deepEqual(writes,['offer','accept_offer','start','submit']);
     const completedRevision=visit.revision, savedReportRevision=report.reportRevision;
     const reloadSession=await w.context.newCDPSession(w.page);
     await Promise.all([w.page.waitForEvent('load'),reloadSession.send('Page.reload',{ignoreCache:true})]);

@@ -71,6 +71,7 @@ test('management opens an eligible staff name and returns to the refreshed pendi
   }
   assert.equal(path.searchParams.get('id'),worker);
   if(path.searchParams.get('view')==='pending'){summaryReads.push(worker);return Response.json({schema:1,pending:Boolean(pending)});}
+  if(path.searchParams.get('view')==='futureAvailability')return Response.json({schema:1,id:worker,version:0,employmentType:'unclassified',windows:[],conflicts:[]});
   return Response.json({schema:1,profile:{id:worker,name:'Fictional worker',revision:pending?1:2,workerType:'care_aide',availability:pending?'Weekdays':'Tuesday',vacationStart:'',vacationEnd:'',credentials:[]},pending});
  };
  const button=text=>root.root.findAllByType('button').find(item=>item.props.children===text);
@@ -101,6 +102,7 @@ test('ordinary staff sees only their own profile without reading the management 
  const session={authenticated:true,principal:{id:worker,operationalRole:'staff',applicationAdmin:false,technicalAdmin:false},capabilities:[]};
  const fetcher=async(url,options)=>{
   assert.equal(options.method,'GET');reads.push(url);
+  if(url==='/api/admin/staff-profile?id='+worker+'&view=futureAvailability')return Response.json({schema:1,id:worker,version:0,employmentType:'unclassified',windows:[]});
   assert.equal(url,'/api/admin/staff-profile?id='+worker);
   return Response.json({schema:1,profile:{id:worker,name:'Own fictional profile',revision:1,workerType:'care_aide',availability:'Weekdays',vacationStart:'',vacationEnd:'',credentials:[]},pending:null});
  };
@@ -110,6 +112,6 @@ test('ordinary staff sees only their own profile without reading the management 
   await act(async()=>{await new Promise(resolve=>setImmediate(resolve));});
   assert.match(JSON.stringify(root.toJSON()),/My Staff Profile|Own fictional profile/);
   assert.doesNotMatch(JSON.stringify(root.toJSON()),/Staff members|Back to staff list|Refresh pending status/);
-  assert.deepEqual(reads,['/api/admin/staff-profile?id='+worker]);
+  assert.deepEqual(reads,['/api/admin/staff-profile?id='+worker,'/api/admin/staff-profile?id='+worker+'&view=futureAvailability']);
  }finally{await act(async()=>root.unmount());}
 });

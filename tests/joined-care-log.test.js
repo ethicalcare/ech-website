@@ -143,6 +143,7 @@ test('selected-visit deactivation retains a dirty scheduling draft without sendi
  const fetcher=async(url,options)=>{
   assert.equal(options.method,'GET','unsent drafts must not mutate the server');reads.push(url);
   if(url.includes('scheduling=1'))return Response.json({schema:1,enabled:true,membershipRevision:7});
+  if(url.includes('?visitOffer=1&')){const params=new URL(url,'https://fictional.invalid').searchParams;assert.equal(params.get('visitId'),visit.id);assert.equal(params.get('membershipRevision'),'7');return Response.json({schema:1,visitId:visit.id,offer:null});}
   assert(url.includes('?visit='));return Response.json({visitId:visit.id,revision:visit.revision,fields:{address:'Fictional protected address'},contactAuthority:'unknown',allergyStatus:'unknown'});
  };
  const props={visit,actor:task.actorId,role:'manager',fetcher,schedulingEnabled:true,onClose(){},onLeaveStateChange:value=>{leave=value;}};
@@ -156,7 +157,7 @@ test('selected-visit deactivation retains a dirty scheduling draft without sendi
   assert.match(text(),/schedule draft is retained/);assert.doesNotMatch(text(),/Fictional protected address|Fictional travel adjustment/);
   assert.equal(root.root.findAllByType('textarea').length,0);
   await act(async()=>root.update(React.createElement(SharedVisitRead,props)));
-  assert.equal(leave.dirty,true);assert.equal(reads.length,priorReads+2,'detail and command access are freshly checked');
+  assert.equal(leave.dirty,true);assert.equal(reads.length,priorReads+4,'detail, command and offer access are freshly checked');
   assert.equal(root.root.findAllByType('input')[0].props.value,'2026-11-01T10:15:00.000');
   assert.equal(root.root.findByType('textarea').props.value,'Fictional travel adjustment');
  }finally{if(root)await act(async()=>root.unmount());}

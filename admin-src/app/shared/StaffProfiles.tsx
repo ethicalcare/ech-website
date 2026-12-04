@@ -2,12 +2,13 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {can,type Session} from './live-model';
 import {StaffProfileWorkspace,type CompleteProfile,type ProfileWorkspaceApi} from './StaffProfileWorkspace';
+import {StaffFutureAvailability} from './StaffFutureAvailability';
 type StaffOption={userId:string;displayName:string;active:boolean;operationalRole:string;applicationAdmin?:boolean;technicalAdmin?:boolean;delegatedUserAdmin?:boolean};
 type PendingResult={actor:string;loading:boolean;rows:StaffOption[];statuses:Map<string,boolean>;incomplete:boolean};
 const pendingCheckLimit=24, pendingCheckConcurrency=4;
 const mayCheckPending=(person:StaffOption)=>!person.applicationAdmin&&!person.technicalAdmin&&!person.delegatedUserAdmin;
 type PendingStatus=boolean|null;
-type Snapshot={profile:CompleteProfile;pending:null|{id:string;submittedAt:string;changes?:Record<string,unknown>}};
+type Snapshot={profile:CompleteProfile;pending:null|{id:string;submittedAt:string;changes?:Record<string,unknown>;conflicts?:{visitId:string;status:string;start:string}[]}};
 export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Session;fetcher?:typeof fetch;onBackToToday?:()=>void}){
  const manager=can(session,'users.manage');const ownId=session.authenticated?session.principal.id:'';
  const scope=session.authenticated?JSON.stringify([ownId,session.principal.operationalRole,session.principal.applicationAdmin,session.principal.technicalAdmin,session.principal.delegatedUserAdmin,manager]):'';
@@ -117,7 +118,7 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
   activeDetail.current=null;
   setSnapshot(undefined);setMissing(false);setError('');setBusy(false);setSelectedMember(id);
  }
- const pending=(data=snapshot)=>data?.pending?.changes?[{id:data.pending.id,staffName:data.profile.name,submittedAt:data.pending.submittedAt,changes:Object.fromEntries(Object.entries(data.pending.changes).map(([key,value])=>[key,typeof value==='string'?value:JSON.stringify(value)]))}]:[];
+ const pending=(data=snapshot)=>data?.pending?.changes?[{id:data.pending.id,staffName:data.profile.name,submittedAt:data.pending.submittedAt,conflicts:data.pending.conflicts||[],changes:Object.fromEntries(Object.entries(data.pending.changes).map(([key,value])=>[key,typeof value==='string'?value:JSON.stringify(value)]))}]:[];
  function recordPending(data:Snapshot){recordPendingStatus(selected,Boolean(data.pending));}
  const apiGeneration=activeDetail.current;
  const saveScope=pendingScope.current;
@@ -141,6 +142,7 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
   uploadPhoto:async file=>{const response=await fetcher('/api/admin/staff-profile-photo?id='+selected,{method:'POST',credentials:'same-origin',headers:{'Content-Type':file.type},body:file});if(!response.ok)throw Error('Photo upload failed.');return response.json();},
   verify:credentialId=>call('staff-profile',{action:'verify',id:selected,credentialId}),
   approve:submissionId=>call('staff-profile',{action:'approve',id:selected,submissionId}),
+  decline:submissionId=>call('staff-profile',{action:'decline',id:selected,submissionId}),
   submissions:async()=>{const generation=apiGeneration;const data=await call('staff-profile?id='+selected);if(isCurrent(generation)&&manager&&data.schema===1&&data.profile?.id===selected&&Object.hasOwn(data,'pending'))recordPending(data);return pending(data);}
  };
  if(manager&&!selected)return <section className="panel dashboard-card" aria-label="Staff profile list">
@@ -164,6 +166,6 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
    {error&&!snapshot&&!missing&&<button type="button" onClick={()=>refreshDetail(value=>value+1)}>Retry loading profile</button>}
    {!snapshot&&!error&&<p role="status">Loading staff profile…</p>}
    {missing&&manager&&<button disabled={busy} onClick={async()=>{const generation=apiGeneration;setBusy(true);try{const result=await call('staff-profile',{action:'initialize',id:selected});if(isCurrent(generation)){setSnapshot(result);setMissing(false);setError('');}}catch(e){if(isCurrent(generation))setError(e instanceof Error?e.message:'Profile could not be created.');}finally{if(isCurrent(generation))setBusy(false);}}}>Create staff profile</button>}
-   {snapshot&&snapshot.profile.id===selected&&<StaffProfileWorkspace key={selected} initialProfile={profile(snapshot)} mode={manager?'admin_direct':'staff_submission'} api={api} initialSubmissions={pending()} pendingReview={Boolean(snapshot.pending)} photoEnabled={false}/>}
+   {snapshot&&snapshot.profile.id===selected&&<><StaffProfileWorkspace key={selected} initialProfile={profile(snapshot)} mode={manager?'admin_direct':'staff_submission'} api={api} initialSubmissions={pending()} pendingReview={Boolean(snapshot.pending)} photoEnabled={false}/><StaffFutureAvailability key={selected+':future'} id={selected} manager={manager} fetcher={fetcher}/></>}
  </section>;
 }

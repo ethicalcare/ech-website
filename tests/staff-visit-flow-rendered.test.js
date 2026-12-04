@@ -34,6 +34,7 @@ test('staff accepts assigned visit, starts it and submits report with exact retr
    return Response.json(receipt);
   }
   if(url.endsWith('?commands=1')||url.endsWith('?scheduling=1'))return Response.json({schema:1,enabled:true,membershipRevision:7});
+  if(url.includes('?visitOffer=1&')){const params=new URL(url,'https://fixture.invalid').searchParams;assert.equal(params.get('visitId'),id);assert.equal(params.get('membershipRevision'),'7');return Response.json({schema:1,visitId:id,offer:null});}
   if(url.includes('scheduleVisit='))return Response.json({schema:1,visit});
   if(url.includes('?visit='))return Response.json({visitId:id,revision:visit.revision,fields:{},contactAuthority:'unknown',allergyStatus:'unknown'});
   if(url.includes('?report=')){if(Number(new URL(url,'https://fixture.invalid').searchParams.get('revision'))!==visit.revision){staleReportReads++;return Response.json({error:{code:'stale_visit'}},{status:412});}return Response.json({...report,visitRevision:visit.revision});}
@@ -116,6 +117,7 @@ test('first explicit confirmation rejection can reload; lost/acknowledged outcom
     return Response.json({error:{code:'schedule_conflict'}},{status:typeof scenario==='number'?scenario:409});
    }
    if(url.includes('scheduling=1'))return Response.json({schema:1,enabled:true,membershipRevision:7});
+   if(url.includes('?visitOffer=1&')){const params=new URL(url,'https://fixture.invalid').searchParams;assert.equal(params.get('visitId'),id);assert.equal(params.get('membershipRevision'),'7');return Response.json({schema:1,visitId:id,offer:null});}
    if(url.includes('scheduleVisit='))return Response.json({schema:1,visit:{...visit,revision:scenario==='receipt'?3:2}});
    throw new Error('Unexpected route');
   };
@@ -139,6 +141,7 @@ test('acknowledged staff confirmation clears leave protection when visit actions
   if(options.method==='POST'){posts++;const action=JSON.parse(options.body);return Response.json({visit:saved,receipt:{operationId:action.operationId,expectedRevision:1,revision:2}});}
   if(url.includes('scheduling=1'))return Response.json({schema:1,enabled:true,membershipRevision:7});
   if(url.includes('scheduleVisit='))return Response.json({schema:1,visit:saved});
+  if(url.includes('?visitOffer=1&')){const params=new URL(url,'https://fixture.invalid').searchParams;assert.equal(params.get('visitId'),id);assert.equal(params.get('membershipRevision'),'7');return Response.json({schema:1,visitId:id,offer:null});}
   throw new Error('Unexpected route '+url);
  };
  try{

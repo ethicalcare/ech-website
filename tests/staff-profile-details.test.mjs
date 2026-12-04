@@ -24,3 +24,8 @@ test('authorized management projection and pending approval queue',async()=>{
  await act(async()=>{root=create(React.createElement(StaffProfileDetails,{credentials:[],management:{payGrade:'Fictional grade',hourlyRate:'Fictional rate',performance:'Fictional notes'}}));});
  try{assert.match(JSON.stringify(root.toJSON()),/Fictional grade/);assert.match(JSON.stringify(root.toJSON()),/Fictional notes/);}finally{await act(async()=>root.unmount());}
 });
+test('manager sees the committed visit and can decline its pending submission',async()=>{
+ let root;const declined=[];
+ await act(async()=>{root=create(React.createElement(StaffProfileReview,{submissions:[{id:'submission-1',staffName:'Fictional staff',submittedAt:'2027-01-01',changes:{vacationStart:'2027-01-02'},conflicts:[{visitId:'visit-1',status:'Confirmed',start:'2027-01-02T18:00:00.000Z'}]}],onApprove:async()=>{},onDecline:async id=>declined.push(id)}));});
+ try{assert.match(JSON.stringify(root.toJSON()),/visit-1/);await act(async()=>root.root.findAllByType('button').find(button=>button.props.children==='Decline profile changes').props.onClick());assert.deepEqual(declined,['submission-1']);assert.match(JSON.stringify(root.toJSON()),/approved profile and visits remain unchanged/);}finally{await act(async()=>root.unmount());}
+});

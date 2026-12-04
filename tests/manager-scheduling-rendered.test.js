@@ -12,7 +12,7 @@ async function component(name){
  return import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 }
 const {SharedScheduleRead}=await component('SharedScheduleRead');
-test('manager assigns returned staff with verified readback and retains another unsaved reason across revision refresh',async()=>{
+test('manager reschedules with verified readback and retains another unsaved reason across revision refresh',async()=>{
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;
  const saved=globalThis.window;globalThis.window=Object.assign(new EventTarget(),{confirm:()=>true});
  const actor='10000000-0000-4000-8000-000000000001',id='20000000-0000-4000-8000-000000000001',worker='30000000-0000-4000-8000-000000000001';
@@ -27,26 +27,28 @@ test('manager assigns returned staff with verified readback and retains another 
   }
   reads.push(url);
   if(url.includes('scheduling=1'))return Response.json({schema:1,enabled:true,membershipRevision:9});
+  if(url.includes('?visitOffer=1&')){const params=new URL(url,'https://fixture.invalid').searchParams;assert.equal(params.get('visitId'),id);assert.equal(params.get('membershipRevision'),'9');return Response.json({schema:1,visitId:id,offer:null});}
   if(url.includes('scheduleVisit='))return Response.json({schema:1,visit});
   if(url.includes('?visit='))return Response.json({visitId:id,revision:visit.revision,fields:{address:'Fixture address'},contactAuthority:'unknown',allergyStatus:'unknown'});
-  const from=fixtureVisitStart(url);visit||={id,clientId:id,workerId:null,service:'Home support',start:from,end:new Date(Date.parse(from)+3600000).toISOString(),status:'Open',revision:1};
+  const from=fixtureVisitStart(url);visit||={id,clientId:id,workerId:worker,service:'Home support',start:from,end:new Date(Date.parse(from)+3600000).toISOString(),status:'Assigned',revision:1};
   return Response.json({schema:1,mode:'shared',clients:[{id,name:'Fictional client'}],staff:[{id:worker,name:'Returned staff member'}],visits:[visit]});
  };
  const button=text=>root.root.findAllByType('button').find(b=>JSON.stringify(b.props.children).includes(text));
  const field=suffix=>root.root.findAll(node=>node.props.id?.endsWith('-'+suffix)&&['input','select','textarea'].includes(node.type))[0];
- const change=async(suffix,value)=>act(async()=>{field(suffix).props.onChange({target:{value}});root.root.findByType('form').props.onChange();});
+ const commandForm=()=>root.root.findAllByType('form').find(form=>form.findAll(node=>node.props.id?.endsWith('-action')).length>0);
+ const change=async(suffix,value)=>act(async()=>{field(suffix).props.onChange({target:{value}});commandForm().props.onChange();});
  try{
   await act(async()=>{root=create(React.createElement(SharedScheduleRead,{session,fetcher}));});
   await act(async()=>button('View visit details').props.onClick());
   assert.ok(field('action'));assert.equal(reads.some(url=>url.includes('commands=1')),false,'manager write forms do not expose staff start/report actions');
   await change('action','cancel');await change('reason','Future cancellation draft');
-  await change('action','assign');assert.match(JSON.stringify(root.toJSON()),/Returned staff member/);
-  await change('worker',worker);await change('reason','Assign qualified staff fixture');
-  await act(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
-  assert.equal(posts[0].command.type,'assign');assert.equal(posts[0].command.workerId,worker);assert.equal(visit.status,'Assigned');
+  await change('action','reschedule');assert.match(JSON.stringify(root.toJSON()),/Returned staff member/);
+  await change('start',`${visit.start.slice(0,10)}T10:00`);await change('end',`${visit.start.slice(0,10)}T11:00`);await change('reason','Move qualified staff fixture visit');
+  await act(async()=>commandForm().props.onSubmit({preventDefault(){}}));
+  assert.equal(posts[0].command.type,'reschedule');assert.equal(visit.workerId,worker);assert.equal(visit.status,'Assigned');
   assert.ok(reads.some(url=>url.includes('scheduleVisit=')),'receipt was followed by fresh selected-visit readback');
   await change('action','cancel');assert.equal(field('reason').props.value,'Future cancellation draft','other mode draft survives confirmed revision and detail reload');
-  await act(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
+  await act(async()=>commandForm().props.onSubmit({preventDefault(){}}));
   assert.equal(posts[1].command.type,'cancel');assert.equal(posts[1].visitRevision,2);assert.equal(visit.status,'Cancelled');
   assert.match(JSON.stringify(root.toJSON()),/cancelled/i);
   assert.equal(posts.some(p=>p.command.type==='confirm'),false);
@@ -66,6 +68,7 @@ test('owner reschedules and removes assignment only with scheduling capability a
    return Response.json({visit,receipt:{operationId:a.operationId,expectedRevision:a.visitRevision,revision:visit.revision}});
   }
   if(url.includes('scheduling=1'))return Response.json({schema:1,enabled:true,membershipRevision:5});
+  if(url.includes('?visitOffer=1&')){const params=new URL(url,'https://fixture.invalid').searchParams;assert.equal(params.get('visitId'),id);assert.equal(params.get('membershipRevision'),'5');return Response.json({schema:1,visitId:id,offer:null});}
   if(url.includes('scheduleVisit='))return Response.json({schema:1,visit});
   throw new Error('Unexpected route '+url);
  };

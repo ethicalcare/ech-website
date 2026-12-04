@@ -38,7 +38,7 @@ function PlanPicker({source,pick,onSelect,onError,onRead,onReview}:{source:Selec
     {review&&<TaskPlanReview source={source} response={review.value} onSelect={onSelect}/>}</>;
 }
 
-const emptyDraft={sourceId:'',workerId:'',start:'',end:'',repeat:'none',count:'2'};
+const emptyDraft={sourceId:'',start:'',end:'',repeat:'none',count:'2'};
 const recurrenceDate=new Intl.DateTimeFormat('en-CA',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
 function recurrenceReviewLabel(start:string,end:string) {
   const localStart=reportLocalTime(start),localEnd=reportLocalTime(end);
@@ -205,13 +205,13 @@ export function SharedScheduleCreate({client,staff,selectedTaskPlan:providedPlan
         const localStart=reportLocalTime(start),localEnd=reportLocalTime(end),cadence=draft.repeat as 'daily'|'weekly',count=Number(draft.count);
         const occurrences=recurrenceIntervals(localStart,localEnd,cadence,count).map((times:{start:string;end:string})=>({...times,operationId:crypto.randomUUID(),visitId:crypto.randomUUID()}));
         const command:ScheduleRecurrence={schema:1,operationId:crypto.randomUUID(),membershipRevision:access.membershipRevision,
-          command:{type:'createSeries',clientId:source.clientId,service:source.service,workerId:draft.workerId||null,source:structuredClone(source),...(currentPlan?{taskPlanToken:currentPlan.planToken}:{}),timeZone:'America/Vancouver',localStart,localEnd,cadence,count,occurrences}};
+          command:{type:'createSeries',clientId:source.clientId,service:source.service,workerId:null,source:structuredClone(source),...(currentPlan?{taskPlanToken:currentPlan.planToken}:{}),timeZone:'America/Vancouver',localStart,localEnd,cadence,count,occurrences}};
         pendingClient.current=chosenClient;setPending(command);void execute(command);
       }catch(failure){setError(true);setMessage(failure instanceof Error?failure.message:'Review each Vancouver occurrence.');}
       return;
     }
     const command:ScheduleCreation={schema:1,operationId:crypto.randomUUID(),visitId:crypto.randomUUID(),visitRevision:0,membershipRevision:access.membershipRevision,
-      command:{type:'create',clientId:source.clientId,service:source.service,workerId:draft.workerId||null,start,end,source:structuredClone(source),...(currentPlan?{taskPlanToken:currentPlan.planToken}:{})}};
+      command:{type:'create',clientId:source.clientId,service:source.service,workerId:null,start,end,source:structuredClone(source),...(currentPlan?{taskPlanToken:currentPlan.planToken}:{})}};
     pendingClient.current=chosenClient;setPending(command);void execute(command);
   }
   const selected=sources?.find(s=>s.clientId===draft.sourceId);
@@ -287,19 +287,17 @@ export function SharedScheduleCreate({client,staff,selectedTaskPlan:providedPlan
           <p>Enter visit times in Vancouver. The server checks the selected source and current dispatch rules again in the creation transaction.</p>
           <label htmlFor={`${id}-start`}>New visit start · Vancouver</label><input id={`${id}-start`} type="datetime-local" step="0.001" required value={draft.start} onChange={event=>setDraft(old=>({...old,start:event.target.value}))}/>
           <label htmlFor={`${id}-end`}>New visit end · Vancouver</label><input id={`${id}-end`} type="datetime-local" step="0.001" required value={draft.end} onChange={event=>setDraft(old=>({...old,end:event.target.value}))}/>
-          <label htmlFor={`${id}-worker`}>Initial staff assignment</label><select id={`${id}-worker`} value={draft.workerId} onChange={event=>setDraft(old=>({...old,workerId:event.target.value}))}>
-            <option value="">Leave unassigned</option>{staff.map(worker=><option key={worker.id} value={worker.id}>{worker.name}</option>)}</select>
-          <p>Roster inclusion does not establish eligibility. Nursing assignment authority is unavailable; a Nursing visit can be left unassigned.</p>
+          <p>New visits are created Open, without an assigned worker. After creation, open the selected visit and use Offer this visit to choose staff and a response deadline. The server checks eligibility before sending the offer. Nursing assignment authority is unavailable.</p>
           {recurrenceEnabled && <>
             <label htmlFor={`${id}-repeat`}>Repeat visits</label><select id={`${id}-repeat`} value={draft.repeat} onChange={event=>setDraft(old=>({...old,repeat:event.target.value}))}>
               <option value="none">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>
             {draft.repeat!=='none' && <><label htmlFor={`${id}-count`}>Number of visits, including the first</label><input id={`${id}-count`} type="number" min="2" max="12" step="1" required value={draft.count} onChange={event=>setDraft(old=>({...old,count:event.target.value}))}/>
-              <p>Review every Vancouver occurrence. All visits are saved together after current source, availability and assignment checks. A conflict saves none. Staff accept each assigned visit separately.</p>
+              <p>Review every Vancouver occurrence. All visits are saved together as Open after current source and availability checks. A conflict saves none. Open each selected visit to offer it to staff with a response deadline.</p>
               {previewError && <p role="alert">{previewError}</p>}
               {preview.length>0 && <ol aria-label="Recurring visit review">{preview.map((v,i)=><li key={i}>{recurrenceReviewLabel(v.start,v.end)}</li>)}</ol>}
             </>}
           </>}
-          <button type="submit" disabled={waitingForPlan(planAttempt)||draft.repeat!=='none'&&(!recurrenceEnabled||preview.length!==Number(draft.count))}>{draft.repeat==='none'?'Create shared visit':`Create ${draft.count} recurring visits`}</button>
+          <button type="submit" disabled={waitingForPlan(planAttempt)||draft.repeat!=='none'&&(!recurrenceEnabled||preview.length!==Number(draft.count))}>{draft.repeat==='none'?'Create Open visit':`Create ${draft.count} Open recurring visits`}</button>
         </fieldset></form>}
       <button type="button" disabled={busy} onClick={()=>void load()}>Refresh reviewed sources</button>
     </>}

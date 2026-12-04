@@ -9,6 +9,7 @@ const env={ADMIN_ORIGIN:'https://staff.example.invalid',SUPABASE_URL:'https://ab
  ECH_HOSTED_OPERATIONS_READS:'true',ECH_HOSTED_OPERATIONS_WRITES:'true',ECH_HOSTED_SCHEDULE_COMMANDS:'true',ECH_HOSTED_SCHEDULE_RECURRENCE:'true',ECH_HOSTED_VISIT_ACTIONS:'true'};
 const base={schema:1,operationId:id(1),visitId:id(2),visitRevision:3,membershipRevision:5};
 const assignment={...base,command:{type:'assign',workerId:id(4),reason:'Fictional assignment'}};
+const change={...base,command:{type:'reschedule',start:'2026-11-01T17:00:00.000Z',end:'2026-11-01T18:00:00.000Z',reason:'Fictional schedule change'}};
 const start={...base,reportRevision:null,command:{type:'start'}};
 const report={...base,reportRevision:0,command:{type:'submit',summary:'Fictional completed visit',issue:'',actualStart:'2026-11-01T17:00:00.000Z',actualEnd:'2026-11-01T18:00:00.000Z',completedTasks:['Fictional task'],observations:'',outcome:'completed'}};
 const source={clientId:id(3),clientName:'Fictional client',service:'Home support',area:'Fictional area',instructionsVersion:1,instructionsSavedAt:'2026-11-01T00:00:00.000001Z',confirmedAt:'2026-11-01T00:01:00.000001Z',inquiryId:null,inquiryRevision:null,sourceToken:'a'.repeat(64)};
@@ -65,8 +66,8 @@ test('canonical origin/session/current actor and role checks run before write RP
  const p=fixture(),r=await run(p,request({...assignment,membershipRevision:4}));assert.equal(r.status,409);assert.equal(p.writes.length,0);
  const staff=fixture({role:'staff'});assert.equal((await run(staff,request(assignment,{role:'staff'}))).status,403);assert.equal(staff.writes.length,0);
 });
-test('hosted route preserves scoped assignment/start/report/recurrence request and receipt',async t=>{
- for(const [body,options] of [[assignment,{}],[start,{role:'staff',query:''}],[report,{role:'staff',query:''}],[series,{query:'scheduleRecurrence=1'}]]){
+test('hosted route preserves scoped reschedule/start/report/recurrence request and receipt',async t=>{
+ for(const [body,options] of [[change,{}],[start,{role:'staff',query:''}],[report,{role:'staff',query:''}],[series,{query:'scheduleRecurrence=1'}]]){
   const p=fixture({role:options.role??'manager'});const restore=t.mock.method(globalThis,'fetch',p.fetcher);
   const r=await onRequest({request:request(body,options),env});restore.mock.restore();
   assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
@@ -75,11 +76,11 @@ test('hosted route preserves scoped assignment/start/report/recurrence request a
  }
 });
 test('lost-response retry retains operation identity; forbidden/stale outcomes stay errors',async()=>{
- const p=fixture({lost:true}),r=await run(p);assert.equal(r.status,502);assert.equal((await r.json()).operationId,assignment.operationId);
- assert.equal((await run(p)).status,200);assert.deepEqual(p.writes[0],p.writes[1]);
+ const p=fixture({lost:true}),r=await run(p,request(change));assert.equal(r.status,502);assert.equal((await r.json()).operationId,change.operationId);
+ assert.equal((await run(p,request(change))).status,200);assert.deepEqual(p.writes[0],p.writes[1]);
  for(const status of [400,401,403,409,412]){
-  const p=fixture({status}),r=await run(p);assert.equal(r.status,status);const body=await r.json();
-  assert.equal(body.operationId,assignment.operationId);assert.ok(!JSON.stringify(body).includes('private-marker'));
+  const p=fixture({status}),r=await run(p,request(change));assert.equal(r.status,status);const body=await r.json();
+  assert.equal(body.operationId,change.operationId);assert.ok(!JSON.stringify(body).includes('private-marker'));
  }
 });
 test('unknown/ambiguous selectors, unsafe fields, malformed or excessive bodies fail without write',async()=>{

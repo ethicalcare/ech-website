@@ -27,9 +27,12 @@ test('manager creates one reserved visit, recovers lost response after closing, 
    if(body.action==='resolve'){assert.equal(draft.state,'committed');assert.deepEqual(body.request,draft.request);draft={...draft,state:'resolved'};}
    return Response.json({schema:1,draft});
   }
+  assert.ok(!url.includes('visitOffers='),'creation and receipt review must not send an offer');
   if(url.endsWith('?scheduling=1')&&options.method==='POST'){
    const request=JSON.parse(options.body);assert.deepEqual(request,draft.request,'reserve precedes creation with exact same request');creationCount++;const c=request.command;
-   created={id:request.visitId,clientId:client,workerId:c.workerId,service:c.service,start:c.start,end:c.end,status:'Assigned',revision:1};
+   assert.equal(c.workerId,null,'creation cannot directly assign a worker');
+   assert.equal(c.offerDeadline,undefined,'offering requires a separate action after Open creation');
+   created={id:request.visitId,clientId:client,workerId:null,service:c.service,start:c.start,end:c.end,status:'Open',revision:1};
    draft={...draft,state:'committed',result:{visit:created,receipt:{operationId:request.operationId,expectedRevision:0,revision:1}}};
    throw new Error('Fictional response lost after commit');
   }
@@ -46,7 +49,11 @@ test('manager creates one reserved visit, recovers lost response after closing, 
   await act(async()=>{root=create(React.createElement(SharedScheduleRead,{session,fetcher}));});
   await act(async()=>button('New shared visit').props.onClick());
   assert.match(JSON.stringify(root.toJSON()),/Fictional reviewed client/);
-  await change('source',client);await change('worker',worker);await change('start','2026-11-20T10:00');await change('end','2026-11-20T11:00');
+  await change('source',client);assert.equal(field('worker'),undefined);
+  assert.match(JSON.stringify(root.toJSON()),/New visits are created Open, without an assigned worker/);
+  assert.match(JSON.stringify(root.toJSON()),/Offer this visit/);
+  assert.ok(button('Create Open visit'));
+  await change('start','2026-11-20T10:00');await change('end','2026-11-20T11:00');
   const unload=new Event('beforeunload',{cancelable:true});window.dispatchEvent(unload);assert.equal(unload.defaultPrevented,true);
   await act(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
   assert.equal(creationCount,1);assert.equal(draft.state,'committed');assert.match(JSON.stringify(root.toJSON()),/outcome is still unknown/);
@@ -55,6 +62,10 @@ test('manager creates one reserved visit, recovers lost response after closing, 
   assert.match(JSON.stringify(root.toJSON()),/Recovered the outstanding exact creation request/);
   await act(async()=>button('Review recorded creation').props.onClick());
   assert.match(JSON.stringify(root.toJSON()),/Original receipt and current schedule/);
+  assert.equal(created.status,'Open');assert.equal(created.workerId,null);
+  const outcomes=root.root.findAllByType('dd').filter(dd=>Array.isArray(dd.props.children)&&dd.props.children[0]==='Open'&&dd.props.children[2]===1);
+  assert.equal(outcomes.length,2,'original and reopened current schedule remain Open');
+  assert.equal(root.root.findAllByType('dd').filter(dd=>dd.props.children==='Unassigned').length,2);
   await act(async()=>button('Acknowledge current outcomes').props.onClick());
   assert.equal(draft.state,'resolved');assert.equal(creationCount,1);assert.match(JSON.stringify(root.toJSON()),/Creation receipt resolved/);
   assert.ok(calls.every(c=>!c.url.includes('scheduleRecurrence')));

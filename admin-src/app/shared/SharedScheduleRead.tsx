@@ -104,11 +104,14 @@ function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,a
      <h2 ref={scheduleHeading} tabIndex={-1}>Assigned visits</h2>
      {(!selectedVisit&&!leave.pending&&!leave.retained)&&<section aria-label="My day" className="staff-active-shift">
        <h3>My day</h3>
-       <p>Times shown in Vancouver time.</p>
+       <p>Times shown in Vancouver time. Showing assigned visits for {day}.</p>
+       <label>Assigned visit date (Vancouver)<input type="date" value={day} onChange={event=>{if(canLeave())setDay(event.currentTarget.value);}}/></label>
+       <CalendarAdjacentButtons day={day} view="day" onNavigate={next=>{if(next!==day&&canLeave())setDay(next);}}/>
+       <button type="button" onClick={()=>{if(canLeave())setDay(scheduleDay(new Date().toISOString()));}}>Today</button>
        {!visible?.error&&!data&&<p role="status">Loading your assigned visits…</p>}
        {visible?.error&&<p role="alert">Your assigned visits could not be verified. Reload to try again.</p>}
-       {(data||visible?.error)&&<button type="button" onClick={()=>{setDay(scheduleDay(new Date().toISOString()));setReload(value=>value+1);}}>Reload assigned visits</button>}
-       {data&&assigned.length===0&&<p>No assigned visits to work on today.</p>}
+       {(data||visible?.error)&&<button type="button" onClick={()=>setReload(value=>value+1)}>Reload assigned visits</button>}
+       {data&&assigned.length===0&&<p>No assigned visits to work on {day===today?'today':day}.</p>}
        {data&&assigned.map(visit=>{
          const name=clients.get(visit.clientId)??'Assigned client';
          return <div key={visit.id} className="task-row">

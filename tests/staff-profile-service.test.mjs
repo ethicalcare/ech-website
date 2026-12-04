@@ -39,3 +39,14 @@ test('pending discovery propagates current scope denial instead of reporting no 
  };
  await assert.rejects(readStaffProfilePending(delegated,id,fetcher),{status:403});
 });
+test('decline verifies the scoped manager receipt and does not disclose conflicts to staff',async()=>{
+ const submissionId='33333333-3333-4333-8333-333333333333',visitId='44444444-4444-4444-8444-444444444444';
+ let state={storageVersion:2,profile:{id,name:'Fictional staff',revision:1},pending:{id:submissionId,submittedAt:'2027-01-01',changes:{vacationStart:'2027-01-02'},conflicts:[{visitId,status:'Confirmed',start:'2027-01-02T18:00:00.000Z'}]}};const calls=[];
+ const fetcher=async(url,options)=>{const body=JSON.parse(options.body);calls.push({url,body});if(url.endsWith('_decline')){state={...state,storageVersion:3,pending:null};return Response.json({status:'declined',storageVersion:3,submissionId});}return Response.json(state);};
+ assert.equal((await readStaffProfile(manager,id,fetcher)).pending.conflicts[0].visitId,visitId);
+ assert.equal((await readStaffProfile(staff,id,fetcher)).pending.conflicts,undefined);
+ await assert.rejects(changeStaffProfile(staff,{action:'decline',id,submissionId},fetcher),{status:403});
+ const result=await changeStaffProfile(manager,{action:'decline',id,submissionId},fetcher);
+ assert.equal(result.status,'declined');assert.equal(result.profile.revision,1);assert.equal(result.pending,null);
+ assert.deepEqual(calls.find(call=>call.url.endsWith('_decline')).body,{p_staff:id,p_expected_version:2,p_submission:submissionId});
+});

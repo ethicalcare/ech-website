@@ -33,6 +33,7 @@ test('late manager receipt leaves B or newly opened A intact, and rechecks only 
    assert.match(url.pathname,/\/staff-profile$/);
    if(opts.method==='POST'){writes.push(JSON.parse(opts.body));await hold;return Response.json({status:'saved',schema:1,profile:profile(A,2,'Old save'),pending:null});}
    if(url.searchParams.get('view')==='pending'){if(release)checks.push(target);return Response.json({schema:1,pending:!release&&target===A});}
+   if(url.searchParams.get('view')==='futureAvailability')return Response.json({schema:1,id:target,version:0,employmentType:'unclassified',windows:[],conflicts:[]});
    const reopened=target===A&&++aReads>1;
    return Response.json({schema:1,profile:profile(target,reopened?3:1,'Fresh '+label(target)),pending:review});
   };
@@ -42,7 +43,7 @@ test('late manager receipt leaves B or newly opened A intact, and rechecks only 
    assert.match(view.treeText(view.row(label(A))),/Pending review/);
    await act(async()=>view.row(label(A)).props.onClick());
    await act(async()=>view.field().props.onChange({target:{value:'Old save'}}));
-   await act(async()=>{void root.root.findByType('form').props.onSubmit({preventDefault(){}});});
+   await act(async()=>{void root.root.findByProps({'aria-label':'Staff profile form'}).props.onSubmit({preventDefault(){}});});
    assert.deepEqual(writes,[{action:'save',id:A,expectedRevision:1,changes:{availability:'Old save'}}]);
    await act(async()=>view.button('Back to staff list').props.onClick());
    await act(async()=>view.row(label(id)).props.onClick());
@@ -67,6 +68,7 @@ test('staff stays self-scoped and submits for approval, ordinary manager gains n
  const fetcher=async(path,opts)=>{
   requests.push([path,opts.method,opts.body&&JSON.parse(opts.body)]);
   if(opts.method==='POST')return Response.json({status:'pending_review',submissionId:'fiction-submission'});
+  if(path==='/api/admin/staff-profile?id='+A+'&view=futureAvailability')return Response.json({schema:1,id:A,version:0,employmentType:'unclassified',windows:[]});
   assert.equal(path,'/api/admin/staff-profile?id='+A);
   const {management,...own}=profile(A,1,'Original');
   return Response.json({schema:1,profile:own,pending:null});
@@ -76,11 +78,12 @@ test('staff stays self-scoped and submits for approval, ordinary manager gains n
   const view=ui(root);
   assert.doesNotMatch(view.text(),/Save profile|Verify credentials|Hourly rate/);
   await act(async()=>view.field().props.onChange({target:{value:'Own new availability'}}));
-  await act(async()=>{await root.root.findByType('form').props.onSubmit({preventDefault(){}});});
+  await act(async()=>{await root.root.findByProps({'aria-label':'Staff profile form'}).props.onSubmit({preventDefault(){}});});
   assert.match(view.text(),/Submitted for admin approval/);
   assert.deepEqual(requests,[['/api/admin/staff-profile?id='+A,'GET',undefined],
+   ['/api/admin/staff-profile?id='+A+'&view=futureAvailability','GET',undefined],
    ['/api/admin/staff-profile','POST',{action:'save',id:A,expectedRevision:1,changes:{availability:'Own new availability'}}]]);
   await act(async()=>root.update(React.createElement(StaffProfiles,{session:session(M,'manager'),fetcher})));
-  assert.equal(root.toJSON(),null);assert.equal(requests.length,2);
+  assert.equal(root.toJSON(),null);assert.equal(requests.length,3);
  }finally{if(root)await act(async()=>root.unmount());}
 });

@@ -17,6 +17,8 @@ for(const mode of ['staff_submission','admin_direct'])test(`${mode}: add credent
  try{
  if(mode==='staff_submission')assert.doesNotMatch(JSON.stringify(root.toJSON()),/Private grade|Private rate|Private notes|Profile submissions awaiting/);
  const form=root.root.findByProps({'aria-label':'Staff profile form'});
+ assert.match(JSON.stringify(root.toJSON()),/Availability notes do not set scheduling windows/);
+ assert.match(JSON.stringify(root.toJSON()),/Approved vacation dates block new assignments/);
  assert.equal(form.findAllByProps({type:'file'}).length,0);assert.match(JSON.stringify(root.toJSON()),/photos are not available yet/);
  await act(async()=>form.findByProps({maxLength:200}).props.onChange({target:{value:'First aid'}}));
  await act(async()=>form.findByProps({'aria-label':'Availability'}).props.onChange({target:{value:'Monday only'}}));

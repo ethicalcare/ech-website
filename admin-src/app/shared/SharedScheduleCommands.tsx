@@ -5,10 +5,12 @@ import { SharedError, type OperationalRole } from './live-model';
 import type { ScheduleIdentity, ScheduleVisit } from './schedule-client';
 import type { ScheduleCommand, ScheduleCommandAccess, ScheduleCommandClient, SchedulingCommand } from './schedule-command-client';
 import { reportLocalTime, reportUtcTime } from './visit-time';
+import {createScheduleOfferClient,OfferRejected,type OfferEnvelope,type OfferSnapshot,type OfferCommand} from './schedule-offer-client';
 import './shared-schedule-commands.css';
 
-export function SharedScheduleCommands({visit,active,role,staff,client,onConfirmed,onScopeFailure,onLeaveStateChange,onStale,renderReceiptStatus}: {
+export function SharedScheduleCommands({visit,active,role,staff,client,actor,fetcher,onConfirmed,onScopeFailure,onLeaveStateChange,onStale,renderReceiptStatus}: {
   visit:ScheduleVisit;active:boolean;role:Exclude<OperationalRole,null>;staff:ScheduleIdentity[];client:ScheduleCommandClient;
+  actor?:string;fetcher?:typeof fetch;
   onConfirmed:(visit:ScheduleVisit)=>void;onScopeFailure:(code:string)=>void;
   onLeaveStateChange:(state:{dirty:boolean;pending:boolean;retained?:boolean})=>void;
   onStale:()=>void;
@@ -20,6 +22,14 @@ export function SharedScheduleCommands({visit,active,role,staff,client,onConfirm
   const [draft,setDraft]=useState(()=>({workerId:visit.workerId??'',start:reportLocalTime(visit.start),end:reportLocalTime(visit.end),
     reasons:{assign:'',unassign:'',reschedule:'',cancel:'',confirm:''}}));
   const [pending,setPending]=useState<ScheduleCommand|null>(null);
+  const [offerState,setOfferState]=useState<OfferSnapshot|null>(null),[offerFailed,setOfferFailed]=useState(false);
+  const [offerWorker,setOfferWorker]=useState(''),[offerDeadline,setOfferDeadline]=useState('');
+  const [offerPending,setOfferPending]=useState<OfferEnvelope|null>(null),[offerRejected,setOfferRejected]=useState(false),[offerBusy,setOfferBusy]=useState(false);
+  const [offerMessage,setOfferMessage]=useState('');
+  const offerUncertain=useRef(false),offerOwner=useRef(false),offerGeneration=useRef(0);
+  useLayoutEffect(()=>{offerGeneration.current+=1;},[active,actor,role,visit.id]);
+  const offerClient=useRef<ReturnType<typeof createScheduleOfferClient>|null>(null);
+  offerClient.current=actor&&fetcher?createScheduleOfferClient(fetcher,actor,role,client):null;
   const [dirty,setDirty]=useState(false);
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(false),[rejected,setRejected]=useState(false),[retry,setRetry]=useState(0);
   const controller=useRef<AbortController|null>(null),generation=useRef(0),id=useId();
@@ -30,7 +40,63 @@ export function SharedScheduleCommands({visit,active,role,staff,client,onConfirm
   const stale=useRef(onStale);stale.current=onStale;
   const membership=useRef<number|null>(null);
   const previousWorker=useRef(visit.workerId??'');
-  useLayoutEffect(()=>{leaveChange.current({dirty,pending:!!pending&&!rejected,retained:!!pending});},[pending,dirty,rejected]);
+  useLayoutEffect(()=>{leaveChange.current({dirty:dirty||!!offerWorker||!!offerDeadline,pending:!!pending&&!rejected||!!offerPending&&!offerRejected,retained:!!pending||!!offerPending});},[pending,dirty,rejected,offerPending,offerRejected,offerWorker,offerDeadline]);
+  useLayoutEffect(()=>{
+    if(!actor||!fetcher)return;
+    const request=new AbortController();setOfferState(null);setOfferFailed(false);
+    if(active)offerClient.current!.read(visit,request.signal).then(value=>{if(!request.signal.aborted)setOfferState(value);}).catch(failure=>{
+      if(request.signal.aborted)return;setOfferFailed(true);
+      if(failure instanceof SharedError&&['unauthenticated','scope_changed','forbidden'].includes(failure.code))scopeFailure.current(failure.code);
+    });
+    return ()=>request.abort();
+  },[active,actor,fetcher,client,role,visit.id,visit.revision,retry]);
+  async function executeOffer(command:OfferEnvelope){
+    if(!active||offerOwner.current||!offerClient.current)return;
+    offerOwner.current=true;setOfferBusy(true);setOfferMessage('Checking the offer receipt and current visit…');
+    const previouslyUncertain=offerUncertain.current;offerUncertain.current=true;
+    const request=new AbortController(),generationAtStart=offerGeneration.current;
+    try{
+      const result=await offerClient.current.commit(command,request.signal,visit);
+      if(generationAtStart!==offerGeneration.current)return;
+      offerUncertain.current=false;setOfferPending(null);setOfferRejected(false);setOfferState(result.offer);
+      setOfferMessage('Offer change confirmed against the current visit.');
+      if(command.command.type==='offer'){setOfferWorker('');setOfferDeadline('');}
+      confirmed.current(result.visit);
+    }catch(failure){
+      if(generationAtStart!==offerGeneration.current)return;
+      const neverSent=!previouslyUncertain&&(failure instanceof OfferRejected||failure instanceof SharedError&&failure.code==='invalid_local_request');
+      offerUncertain.current=!neverSent;setOfferRejected(neverSent);
+      setOfferMessage(failure instanceof SharedError?failure.message:'Offer outcome is unknown. Retry the exact request.');
+      if(failure instanceof SharedError&&['unauthenticated','scope_changed','forbidden'].includes(failure.code))scopeFailure.current(failure.code);
+      if(failure instanceof SharedError&&['schedule_conflict','write_unconfirmed'].includes(failure.code))stale.current();
+    }finally{offerOwner.current=false;setOfferBusy(false);}
+  }
+  function submitOffer(type:OfferCommand['type']){
+    if(!active||offerOwner.current||pending||offerPending||!access?.enabled||!offerState||offerState.revision!==visit.revision)return;
+    if(type==='offer'?(role==='staff'||visit.status!=='Open'&&offerState.offer?.status!=='pending')
+      :offerState.offer?.status!=='pending'||visit.status!=='Assigned'||(['expire_offer','withdraw_offer','cancel_offer'].includes(type) ? role==='staff'||(type==='expire_offer'&&Date.parse(offerState.offer.deadline)>Date.now())
+        :role!=='staff'||Date.parse(offerState.offer.deadline)<=Date.now()))return;
+    let deadline='';
+    if(type==='offer')try{deadline=reportUtcTime(offerDeadline);}catch(failure){setOfferMessage(failure instanceof Error?failure.message:'Check the Vancouver deadline.');return;}
+    if(type==='offer'&&(!offerWorker||Date.parse(deadline)<=Date.now()||Date.parse(deadline)>=Date.parse(visit.start))){
+      setOfferMessage('Select a staff member and a future deadline before the visit starts. No request was sent.');return;
+    }
+    const command:OfferCommand=type==='offer'?{type,visitId:visit.id,workerId:offerWorker,deadline}
+      :{type,visitId:visit.id,offerId:offerState.offer!.id};
+    const request:OfferEnvelope=Object.freeze({schema:2,operationId:crypto.randomUUID(),expectedRevision:visit.revision,
+      expectedRole:role,membershipRevision:access.membershipRevision,command:Object.freeze(command)});
+    offerUncertain.current=false;leaveChange.current({dirty:true,pending:true,retained:true});setOfferPending(request);void executeOffer(request);
+  }
+  async function reloadOffer(){
+    if(offerOwner.current||offerUncertain.current||offerPending&&!offerRejected||!access)return;
+    setOfferBusy(true);
+    try{const request=new AbortController(),next=await client.reload(visit,request.signal,access.membershipRevision);
+      const current=await offerClient.current!.read(next,request.signal);setOfferState(current);setOfferPending(null);setOfferRejected(false);
+      confirmed.current(next);setOfferMessage('Current visit and offer reloaded. Your draft is retained.');
+    }catch(failure){setOfferMessage('Offer reload failed. Your exact request is retained.');
+      if(failure instanceof SharedError&&['unauthenticated','scope_changed','forbidden'].includes(failure.code))scopeFailure.current(failure.code);
+    }finally{setOfferBusy(false);}
+  }
   // Follow a changed assignment only when the worker selection was unedited.
   // Preserve separately edited assignment choices and all action reasons.
   useLayoutEffect(()=>{
@@ -121,7 +187,8 @@ export function SharedScheduleCommands({visit,active,role,staff,client,onConfirm
   }
   function submit(event:FormEvent) {
     // Synchronous ownership fences repeat events before disabled state renders.
-    event.preventDefault();if(!active || mutationOwner.current || !access || pending || busy)return;
+    event.preventDefault();if(!active || mutationOwner.current || !access || pending || busy || offerPending || actor&&fetcher&&(!offerState||offerState.revision!==visit.revision))return;
+    if(actor&&fetcher&&(mode==='assign'||mode==='confirm'&&offerState?.offer||offerState?.offer?.status==='pending')){setError(true);setMessage('This visit uses the offer workflow. No legacy assignment request was sent.');return;}
     if(mode==='unassign' && !visit.workerId){setError(true);setMessage('There is no current assignment to remove. You can discard this retained draft. No request was sent.');return;}
     if(mode==='confirm' && role!=='staff'){setMode('reschedule');setError(true);setMessage('This manager view waits for the assigned worker to confirm. No confirmation request was sent.');return;}
     let command:SchedulingCommand;
@@ -144,10 +211,11 @@ export function SharedScheduleCommands({visit,active,role,staff,client,onConfirm
     <button type="button" disabled={busy} onClick={()=>void execute(pending)}>Retry exact schedule request</button>
     {rejected && <button type="button" disabled={busy} onClick={()=>void reconcile()}>{role==='staff'?'Discard rejected confirmation and reload':'Keep schedule draft and reload'}</button>}
   </div>;
-  if(!active)return pending||dirty?<section className="shared-schedule-commands" aria-label="Retained schedule request">
+  if(!active)return pending||dirty||offerPending||offerWorker||offerDeadline?<section className="shared-schedule-commands" aria-label="Retained schedule request">
     <p>Visit details are hidden while current access is checked. Your schedule draft is retained.</p>
     {message && <p role={error?'alert':'status'}>{message}</p>}{retained}
-    {!pending && <button type="button" disabled={busy} onClick={()=>void reconcile()}>{role==='staff'?'Discard rejected confirmation and reload':'Keep schedule draft and reload'}</button>}
+    {offerPending&&<p>Your exact offer request is retained. Reopen this visit to retry it.</p>}
+    {!pending && !offerPending && <button type="button" disabled={busy} onClick={()=>void reconcile()}>{role==='staff'?'Discard rejected confirmation and reload':'Keep schedule draft and reload'}</button>}
   </section>:null;
   const manager=role==='manager'||role==='owner',editable=['Open','Assigned','Confirmed'].includes(visit.status);
   return <section className="shared-schedule-commands" aria-labelledby={`${id}-heading`}>
@@ -157,12 +225,40 @@ export function SharedScheduleCommands({visit,active,role,staff,client,onConfirm
     {access && !access.enabled && <p>Read-only. Schedule changes and assignment confirmation are not enabled here.</p>}
     {access?.enabled && <>
       {retained}
-      {manager && visit.status==='Assigned' && <p role="status">Waiting for the assigned worker to confirm this visit. Managers can review or change the assignment; this view does not confirm on the worker’s behalf.</p>}
-      {editable && (manager || visit.status==='Assigned') && <form onSubmit={submit} onChange={event=>{if(event?.target && (event.target as HTMLElement).id===`${id}-action`)return;leaveChange.current({dirty:true,pending:!!pending});setDirty(true);}}><fieldset disabled={busy||!!pending}>
+      {actor&&fetcher&&<section aria-label="Visit offer">
+        {offerMessage&&<p role="status">{offerMessage}</p>}
+        {offerPending&&<div><p>The exact offer request is retained. Do not create another request until its outcome is resolved.</p>
+          <button type="button" disabled={offerBusy} onClick={()=>void executeOffer(offerPending)}>Retry exact offer request</button>
+          {offerRejected&&<button type="button" disabled={offerBusy} onClick={()=>void reloadOffer()}>Keep offer draft and reload</button>}</div>}
+        {offerFailed?<><p role="alert">Offer status could not be verified. Assignment and confirmation are blocked.</p><button type="button" onClick={()=>setRetry(n=>n+1)}>Retry offer status</button></>
+          :!offerState?<p role="status">Checking this visit's offer…</p>:<>
+          {offerState.offer?.status==='pending'&&<p role="status">Offer pending for {staff.find(s=>s.id===offerState.offer?.workerId)?.name??'assigned worker'} until {offerState.offer.deadline}.</p>}
+          {manager&&['Open','Assigned'].includes(visit.status)&&(visit.status==='Open'||offerState.offer?.status==='pending')&&<form onSubmit={event=>{event.preventDefault();submitOffer('offer');}}>
+            <fieldset disabled={offerBusy||!!offerPending||!!pending}>
+              <legend>{offerState.offer?.status==='pending'?'Replace pending offer':'Offer this visit'}</legend>
+              <label htmlFor={`${id}-offer-worker`}>Staff member</label><select id={`${id}-offer-worker`} required value={offerWorker} onChange={event=>setOfferWorker(event.target.value)}>
+                <option value="">Choose staff</option>{staff.map(worker=><option key={worker.id} value={worker.id}>{worker.name}</option>)}</select>
+              <label htmlFor={`${id}-offer-deadline`}>Response deadline · Vancouver</label>
+              <input id={`${id}-offer-deadline`} type="datetime-local" required value={offerDeadline} onChange={event=>setOfferDeadline(event.target.value)}/>
+              <p>The deadline must be after now and before the visit. The server checks staff eligibility.</p>
+              <button type="submit">{offerState.offer?.status==='pending'?'Replace offer':'Send offer'}</button>
+              <button type="button" onClick={()=>{setOfferWorker('');setOfferDeadline('');}}>Discard offer draft</button>
+            </fieldset></form>}
+          {offerState.offer?.status==='pending'&&visit.status==='Assigned'&&<div>
+            {role==='staff'&&<><button type="button" disabled={offerBusy||!!offerPending||!!pending||Date.parse(offerState.offer.deadline)<=Date.now()} onClick={()=>submitOffer('accept_offer')}>Accept offer</button>
+              <button type="button" disabled={offerBusy||!!offerPending||!!pending||Date.parse(offerState.offer.deadline)<=Date.now()} onClick={()=>submitOffer('decline_offer')}>Decline offer</button></>}
+            {manager&&<><button type="button" disabled={offerBusy||!!offerPending||!!pending||Date.parse(offerState.offer.deadline)>Date.now()} onClick={()=>submitOffer('expire_offer')}>Expire overdue offer</button>
+              <button type="button" disabled={offerBusy||!!offerPending||!!pending} onClick={()=>submitOffer('withdraw_offer')}>Withdraw offer for reassignment</button>
+              <button type="button" disabled={offerBusy||!!offerPending||!!pending} onClick={()=>submitOffer('cancel_offer')}>Cancel visit and pending offer</button></>}
+          </div>}
+        </>}
+      </section>}
+      {manager && visit.status==='Assigned' && !offerState?.offer && <p role="status">Waiting for the assigned worker to confirm this visit. Managers can review or change the assignment; this view does not confirm on the worker’s behalf.</p>}
+      {editable && (manager || visit.status==='Assigned'&&(!actor||!fetcher||offerState?.offer===null)) && <form onSubmit={submit} onChange={event=>{if(event?.target && (event.target as HTMLElement).id===`${id}-action`)return;leaveChange.current({dirty:true,pending:!!pending});setDirty(true);}}><fieldset disabled={busy||!!pending||!!offerPending||!!(actor&&fetcher&&!offerState)}>
         <legend>{manager?'Change this visit':'Confirm your assigned visit'}</legend>
         {manager && <><label htmlFor={`${id}-action`}>Action</label><select id={`${id}-action`} value={mode} onChange={event=>setMode(event.target.value as SchedulingCommand['type'])}>
-          <option value="reschedule">Reschedule</option><option value="assign">Assign or reassign staff</option>
-          {(visit.workerId || draft.reasons.unassign.length>0 || mode==='unassign') && <option value="unassign">{visit.workerId?'Remove assignment':'Remove assignment (retained draft only)'}</option>}<option value="cancel">Cancel visit</option>
+          <option value="reschedule">Reschedule</option>{!actor&&<option value="assign">Assign or reassign staff</option>}
+          {(visit.workerId || draft.reasons.unassign.length>0 || mode==='unassign') && (!actor||offerState?.offer===null) && <option value="unassign">{visit.workerId?'Remove assignment':'Remove assignment (retained draft only)'}</option>}<option value="cancel">Cancel visit</option>
 
         </select></>}
         {mode==='assign' && <><label htmlFor={`${id}-worker`}>Staff member</label><select id={`${id}-worker`} required value={draft.workerId} onChange={event=>setDraft(old=>({...old,workerId:event.target.value}))}>
