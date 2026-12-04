@@ -50,9 +50,19 @@ test('overnight local-day and DST transitions split worked minutes without guess
   actualEnd:'2026-11-01T09:30:00.000Z',submittedAt:'2026-11-01T10:00:00.000Z',unpaidBreakMinutes:0});
  const approved=decideWorkedHours(manager,overnight,{...decision,approvedPayableMinutes:180,decidedAt:'2026-11-01T11:00:00.000Z'});
  const daily=report([approved]).daily;
- assert.deepEqual(daily.map(x=>[x.date,x.workedMinutes,x.approvedPayableMinutes]),[['2026-10-31',30,0],['2026-11-01',150,0]]);
+ assert.deepEqual(daily.map(x=>[x.date,x.workedMinutes,x.approvedPayableMinutes]),[['2026-10-31',30,null],['2026-11-01',150,null]]);
+ assert.ok(report([approved]).weekly.every(row=>row.approvedPayableMinutes===null));
  assert.ok(daily.every(x=>x.exceptions[0].startsWith('payable_day_split_unverified')));
  assert.equal(report([approved]).weekly.reduce((sum,row)=>sum+row.workedMinutes,0),180);
+ const later=submitWorkedHours(staff,{...submission,id:id(30),visitId:id(31),operationId:id(32),
+  actualStart:'2026-11-01T12:00:00.000Z',actualEnd:'2026-11-01T13:00:00.000Z',
+  submittedAt:'2026-11-01T14:00:00.000Z',unpaidBreakMinutes:0});
+ const laterApproved=decideWorkedHours(manager,later,{...decision,operationId:id(33),approvedPayableMinutes:60,
+  decidedAt:'2026-11-01T15:00:00.000Z'});
+ for(const ordered of [[approved,laterApproved],[laterApproved,approved]]){
+  assert.equal(report(ordered).daily.find(row=>row.date==='2026-11-01').approvedPayableMinutes,null);
+  assert.equal(report(ordered).weekly.find(row=>row.periodStart==='2026-10-26').approvedPayableMinutes,null);
+ }
 });
 test('rejects fabricated durations, untrusted roles, stale decisions, duplicates and invalid billing evidence',()=>{
  assert.throws(()=>submitWorkedHours(manager,submission),{code:'forbidden'});

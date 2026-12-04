@@ -3,7 +3,7 @@
 // a temporary fictional cluster. No hosted connection or production activation.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -22,14 +22,15 @@ function run(name,args,input){const p=spawnSync(bin(name),args,{input,encoding:'
 for(const n of ['initdb','pg_ctl','psql'])run(n,['--version']);
 const root=mkdtempSync(join(tmpdir(),'ech-final-fictional-'));
 const data=join(root,'data');let started=false;let stopped=false;
-const psql=['-XqAt','-h',root,'-p','5432','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'];
+const psql=['-XqAt','-h',tmpdir(),'-p','5432','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'];
 const sql=q=>run('psql',psql,`set statement_timeout='20s';set lock_timeout='2s';\n${q}`);
 const quote=s=>"'"+s.replaceAll("'","''")+"'";
 let passed=0;
 function check(label,fn){fn();passed++;console.log('PASS '+label);}
 try{
  run('initdb',['-D',data,'-U','postgres','-A','trust','--no-locale','--encoding=UTF8']);
- run('pg_ctl',['-D',data,'-l',join(root,'server.log'),'-o',`-k '${root}' -p 5432 -c listen_addresses='' -c shared_buffers=16MB`,'-w','start']);started=true;
+ try {run('pg_ctl',['-D',data,'-l',join(root,'server.log'),'-o',`-k '${tmpdir()}' -p 5432 -c listen_addresses='' -c shared_buffers=16MB`,'-w','start']);started=true;}
+ catch(e){console.error(readFileSync(join(root,'server.log'),'utf8'));throw e;}
  check('private fixture server identity',()=>{assert.equal(sql('show data_directory'),data);assert.equal(sql('show listen_addresses'),'');});
  sql(`create role anon;create role authenticated;create role supabase_auth_admin;create role service_role bypassrls;
  create schema auth;
@@ -41,6 +42,42 @@ try{
  create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
  insert into auth.users(id,email,email_confirmed_at) values('${owner}','owner@example.invalid',now());`);
  for(const source of sources){sql(source.sql);console.log('APPLIED-FICTIONAL '+source.file+' sha256='+source.sha256);}
+ check('Operations migration did not seed records or permissions',()=>{
+  for(const table of ['ech_operations_grants','ech_schedule_clients','ech_schedule_workers','ech_schedule_visits','ech_schedule_events','ech_schedule_operation_receipts','ech_visit_report_events'])assert.equal(sql('select count(*) from public.'+table),'0',table);
+ });
+ check('payroll fictional staff submission, independent manager approval and scoped read',()=>{
+  assert.equal(sql('select enabled from public.ech_payroll_hours_activation where singleton'),'f');
+  assert.equal(sql("select has_table_privilege('authenticated','public.ech_payroll_hours_activation','UPDATE')"),'f');
+  sql(`do $$ begin
+    begin perform public.ech_payroll_hours_command('list','{"from":"2026-12-03T00:00:00Z","to":"2026-12-04T00:00:00Z"}'::jsonb,'owner',1);
+      raise exception 'Unactivated payroll RPC was available';
+    exception when sqlstate 'PT403' then null; end;
+  end $$;`);
+  sql('update public.ech_payroll_hours_activation set enabled=true where singleton');
+  const worker='10000000-0000-4000-8000-000000000301';
+  const workerRow='10000000-0000-4000-8000-000000000302';
+  const visit='10000000-0000-4000-8000-000000000303';
+  sql(`insert into auth.users(id,email,email_confirmed_at) values ('${worker}','staff@example.invalid',now());
+    insert into public.ech_memberships(user_id,display_name,operational_role,active,revision)
+      values ('${worker}','Fictional worker','staff',true,1);
+    insert into auth.sessions(id,user_id) values ('${owner}','${owner}'),('${worker}','${worker}');
+    insert into public.ech_sessions(session_id,user_id,expires_at) values
+      ('${owner}','${owner}',now()+interval '1 hour'),('${worker}','${worker}',now()+interval '1 hour');
+    set session_replication_role=replica;
+    insert into public.ech_schedule_workers(id,name,user_id) values ('${workerRow}','Fictional worker','${worker}');
+    insert into public.ech_schedule_clients(id,name) values ('10000000-0000-4000-8000-000000000304','Fictional client');
+    insert into public.ech_schedule_visits(id,client_id,worker_id,service,starts_at,ends_at,status)
+      values ('${visit}','10000000-0000-4000-8000-000000000304','${workerRow}','Home support',now()-interval '3 hours',now()-interval '1 hour','Completed');
+    set session_replication_role=origin;
+    insert into public.ech_operations_grants(user_id,membership_revision,access_level,worker_id,active)
+      values ('${owner}',1,'manager',null,true),('${worker}',1,'staff','${workerRow}',true);`);
+  const claims=id=>`select set_config('request.jwt.claims','{"sub":"${id}","session_id":"${id}"}',false);`;
+  const payload=`'{"visitId":"${visit}","operationId":"10000000-0000-4000-8000-000000000305","expectedVersion":0,"actualStart":"2026-12-03T17:00:00.000Z","actualEnd":"2026-12-03T18:00:00.000Z","unpaidBreakMinutes":10}'::jsonb`;
+  assert.equal(sql(`${claims(worker)}select public.ech_payroll_hours_command('submit',${payload},'staff',1)->>'status'`).split('\n').at(-1),'submitted');
+  assert.equal(sql(`${claims(owner)}select public.ech_payroll_hours_command('approve','{"visitId":"${visit}","operationId":"10000000-0000-4000-8000-000000000306","expectedVersion":1,"approvedPayableMinutes":50}'::jsonb,'owner',1)->>'status'`).split('\n').at(-1),'approved');
+  assert.equal(sql(`${claims(owner)}select public.ech_payroll_hours_command('list','{"from":"2026-12-03T00:00:00.000Z","to":"2026-12-04T00:00:00.000Z"}'::jsonb,'owner',1)->'entries'->0->>'approvedPayableMinutes'`).split('\n').at(-1),'50');
+  assert.equal(sql("select has_function_privilege('anon','public.ech_payroll_hours_command(text,jsonb,text,bigint)','EXECUTE')"),'f');
+ });
  check('fictional protected owner bootstrapped',()=>assert.equal(sql(`select count(*) from public.ech_memberships where user_id='${owner}' and active and application_admin and operational_role='owner'`),'1'));
  check('partner schema present',()=>assert.equal(sql("select count(*) from information_schema.columns where table_schema='public' and table_name='ech_memberships' and column_name in ('delegated_user_admin','sessions_valid_after')"),'2'));
  check('latest report event time schema and writer installed',()=>{
@@ -58,9 +95,7 @@ try{
  assert.equal(sql(`select has_function_privilege('anon',${quote(sig)},'execute')`),'f',sig);
  }
  });
- check('Operations migration did not seed records or permissions',()=>{
- for(const table of ['ech_operations_grants','ech_schedule_clients','ech_schedule_workers','ech_schedule_visits','ech_schedule_events','ech_schedule_operation_receipts','ech_visit_report_events'])assert.equal(sql('select count(*) from public.'+table),'0',table);
- });
+
  check('core Operations tables have RLS and deny direct app mutations',()=>{
  for(const table of ['ech_operations_grants','ech_schedule_visits','ech_schedule_events','ech_visit_report_events']){
  assert.equal(sql(`select relrowsecurity from pg_class where oid=${quote('public.'+table)}::regclass`),'t',table);

@@ -157,6 +157,10 @@
     {
       "file": "migrations/20261203000500_future_availability_conflict_reasons.sql",
       "sha256": "9c8f789c58dc65b767ebb11ddf4711350b2687ff78837a524add3bbe4be6b0d6"
+    },
+    {
+      "file": "migrations/20261203000600_payroll_hours.sql",
+      "sha256": "1afb0e2a4020774736d1eb98d253d7f6f6346b4fc3c04fc67c6e6638a2700333"
     }
   ]
 }
