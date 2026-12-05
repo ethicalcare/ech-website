@@ -109,6 +109,12 @@ try {
  const deleteToken=JSON.parse(write(admin,staff,'issue',true,v+5)).token;
  sql(`delete from public.ech_memberships where user_id='${staff}'; insert into public.ech_memberships values ('${staff}','Staff',true,'staff',false,false,false);`);
  assert.equal(status(deleteToken).status,'invalid');
+ // A preparation survives a temporary gate cycle but cannot execute while off.
+ const cycleVersion=read(admin,staff).version,cycleOp=prepare(admin,staff,'revoke',cycleVersion);
+ sql('update public.ech_badge_demo_config set enabled=false;');
+ write(admin,staff,'revoke',false,cycleVersion,cycleOp);
+ sql('update public.ech_badge_demo_config set enabled=true;');
+ assert.equal(JSON.parse(write(admin,staff,'revoke',true,cycleVersion,cycleOp)).outcome,'applied');
  sql('update public.ech_badge_demo_config set enabled=false;');assert.deepEqual(status(third),{status:'invalid'});write(admin,staff,'revoke',false);
  sql('set role anon; select * from public.ech_badge_demo_tokens;',false);sql('set role authenticated; update public.ech_badge_demo_config set enabled=true;',false);
  console.log('PASS real profile/membership, manager scope, default-off, status-only, rotation, revocation and ACLs (fictional local PostgreSQL)');
