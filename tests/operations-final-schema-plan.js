@@ -5,7 +5,7 @@ export const schemaManifest = JSON.parse(readFileSync(new URL('./operations-sche
 export function schemaSources() {
   assert.equal(schemaManifest.schema,1);
   assert.equal(schemaManifest.executionAuthorized,false);
-  assert.equal(schemaManifest.migrations.length,45);
+  assert.equal(schemaManifest.migrations.length,46);
   return schemaManifest.migrations.map(entry=>{
     assert.match(entry.file,/^migrations\/\d{8,14}_[a-z0-9_]+\.sql$/u);
     const sql=readFileSync(new URL('../'+entry.file,import.meta.url),'utf8');

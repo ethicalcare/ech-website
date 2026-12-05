@@ -181,6 +181,10 @@
     {
       "file": "migrations/20261203001600_experimental_future_availability_paged_read.sql",
       "sha256": "dc555fdedf53ccecf728e4f7869c40990a9410d5978990c9b6e1bb62aaa38ec9"
+    },
+    {
+      "file": "migrations/20261204000100_fictional_badge.sql",
+      "sha256": "92e93bec0633edc44fbf85b83c2fe860817dadb48e3a685714cbfcd76ead7852"
     }
   ]
 }

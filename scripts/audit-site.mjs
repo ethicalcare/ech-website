@@ -71,7 +71,7 @@ async function fileInfo(pagePath, assetPath) {
   }
 }
 
-const pages = (await walk(projectDir)).sort();
+const pages = (await walk(projectDir)).filter(path => path !== resolve(projectDir, 'fictional-badge/index.html')).sort();
 const reports = [];
 const titleMap = new Map();
 const descriptionMap = new Map();

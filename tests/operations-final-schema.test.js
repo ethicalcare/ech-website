@@ -6,7 +6,7 @@ const sources=schemaSources();
 const names=sources.map(s=>s.file.split('/').pop());
 test('complete final schema matches reviewed source hashes and all repository SQL',()=>{
   assert.deepEqual([...names].sort(),readdirSync(new URL('../migrations/',import.meta.url)).filter(n=>n.endsWith('.sql')).sort());
-  assert.equal(new Set(names.map(n=>n.split('_')[0])).size,45);
+  assert.equal(new Set(names.map(n=>n.split('_')[0])).size,46);
   for(const {sql} of sources){assert.match(sql,/\bbegin\s*;/iu);assert.match(sql,/\bcommit\s*;\s*$/iu);}
 });
 test('full explicit dependency order includes partner and all Operations revisions',()=>{
@@ -17,7 +17,7 @@ test('full explicit dependency order includes partner and all Operations revisio
   assert.ok(names[26].startsWith('20261115002300_'));
   assert.ok(names[27].startsWith('20261115002400_'));
   assert.ok(names[28].startsWith('20261116002500_'));
-  assert.deepEqual(names.slice(-3),['20261203001400_experimental_history_guard.sql','20261203001500_experimental_future_availability_save_v2.sql','20261203001600_experimental_future_availability_paged_read.sql']);
+  assert.deepEqual(names.slice(-4),['20261203001400_experimental_history_guard.sql','20261203001500_experimental_future_availability_save_v2.sql','20261203001600_experimental_future_availability_paged_read.sql','20261204000100_fictional_badge.sql']);
 });
 test('fictional owner substitution leaves source bytes untouched and no production owner literals',()=>{
   const fixture=fictionalSources('10000000-0000-4000-8000-000000000001');

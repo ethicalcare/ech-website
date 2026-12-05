@@ -69,6 +69,7 @@ async function withPhoneFixture({
         if(asset&&(!url.search||url.pathname+url.search===entryPath))return route.fulfill(asset);
         const json = value=>route.fulfill({json:value});
         if(url.pathname==='/favicon.ico'&&!url.search)return route.fulfill({status:204});
+        if(url.pathname==='/api/admin/fictional-badge'&&!url.search)return route.fulfill({status:404,json:{error:{code:'unavailable',message:'Fictional badges are disabled.'}}});
         if(url.pathname==='/api/admin/session'&&!url.search)return json(signedIn);
         if(url.pathname==='/api/admin/staff-profile'&&url.search==='?id='+staff+'&view=futureAvailability')
           return json({schema:1,id:staff,version:0,employmentType:'unclassified',windows:[],
