@@ -11,7 +11,7 @@
       const data = await response.json();
       if (current !== sequence) return;
       if (!response.ok || !data || Object.keys(data).length !== 1 || !['active','invalid'].includes(data.status)) throw new Error('Unavailable');
-      status.textContent = data.status === 'active' ? 'Active fictional badge.' : 'Invalid badge link.';
+      status.textContent = data.status === 'active' ? 'Active badge.' : 'Invalid badge link.';
     } catch { if (current === sequence) status.textContent = 'Status unavailable.'; }
   }
   document.querySelector('#recheck').addEventListener('click', check);

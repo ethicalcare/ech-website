@@ -78,6 +78,11 @@ try {
  sql('update public.ech_badge_demo_config set enabled=true;');
  assert.deepEqual(status(first),{status:'active'});
  const second=JSON.parse(write(admin,staff,'issue',true,1)).token;assert.notEqual(first,second);assert.deepEqual(status(first),{status:'invalid'});assert.deepEqual(status(second),{status:'active'});
+ // Neither the staff member nor an unprivileged manager or out-of-scope delegate can revoke.
+ for(const [actor,target,version] of [[staff,staff,2],[plain,staff,2],[delegated,outside,0]]) for(const action of ['issue','revoke']) {
+  sql(`\\set VERBOSITY verbose\n${as(actor)} select public.ech_badge_demo_write('${target}','prepare-${action}',${version},null);`,/PT403/);
+ }
+ assert.deepEqual(status(second),{status:'active'});
  sql(`update public.ech_memberships set active=false where user_id='${staff}';`);assert.deepEqual(status(second),{status:'invalid'});write(admin,staff,'issue',false);
  sql(`update public.ech_memberships set active=true where user_id='${staff}';`);assert.deepEqual(status(second),{status:'invalid'});write(delegated,staff,'revoke',true,3);assert.deepEqual(status(second),{status:'invalid'});
  const third=JSON.parse(write(admin,staff,'issue',true,4)).token;
