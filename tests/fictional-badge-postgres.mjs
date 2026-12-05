@@ -58,6 +58,7 @@ try {
  assert.equal(sql('select enabled from public.ech_badge_demo_config where singleton;'),'f');
  write(admin,staff,'issue',false);assert.deepEqual(status('0'.repeat(64)),{status:'invalid'});
  sql('update public.ech_badge_demo_config set enabled=true;');
+ sql(`\\set VERBOSITY verbose\nbegin isolation level repeatable read; ${as(admin)} select public.ech_badge_demo_write('${staff}','prepare-issue',0,null);`,/PT503/);
  write(staff,staff,'issue',false);write(plain,staff,'issue',false);write(delegated,outside,'issue',false);write(admin,missing,'issue',false);
  sql(`${as(admin)} set fixture.session_active='off'; select public.ech_badge_demo_write('${staff}','issue',0,'${randomUUID()}');`,false);
  const first=JSON.parse(write(delegated,staff)).token;assert.match(first,/^[0-9a-f]{64}$/);assert.deepEqual(status(first),{status:'active'});
@@ -115,6 +116,25 @@ try {
  write(admin,staff,'revoke',false,cycleVersion,cycleOp);
  sql('update public.ech_badge_demo_config set enabled=true;');
  assert.equal(JSON.parse(write(admin,staff,'revoke',true,cycleVersion,cycleOp)).outcome,'applied');
+ // Fill only issuance preparation history to one below the fixed cap. Existing
+ // preparations and receipts stay intact; race different subjects at the boundary.
+ const boundaryVersion=read(admin,staff).version;
+ const inFlight=prepare(admin,staff,'issue',boundaryVersion);
+ const beforeCount=Number(sql("select count(*) from public.ech_badge_demo_preparations where action='issue';"));
+ sql(`insert into public.ech_badge_demo_preparations select gen_random_uuid(),'${admin}','${staff}','issue',0 from generate_series(1,${9999-beforeCount});`);
+ const racePrepare=target=>new Promise((resolve,reject)=>{const p=spawn(bin('psql'),['-XqAt','-h',socket,'-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env});let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.on('error',reject);p.on('close',code=>resolve({code,out,err}));p.stdin.end(`\\set VERBOSITY verbose\n${as(admin)} select public.ech_badge_demo_write('${target}','prepare-issue',0,null);`);});
+ const boundary=await Promise.all([racePrepare(staff),racePrepare(outside)]);
+ assert.deepEqual(boundary.map(x=>x.code).sort(),[0,3]);
+ assert.match(boundary.find(x=>x.code!==0).err,/PT503/);
+ assert.equal(sql("select count(*) from public.ech_badge_demo_preparations where action='issue';"),'10000');
+ assert.equal(sql(`select count(*) from public.ech_badge_demo_preparations where operation_id='${inFlight}';`),'1');
+ const recovered=JSON.parse(write(admin,staff,'issue',true,boundaryVersion,inFlight));
+ assert.equal(recovered.outcome,'applied');assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,boundaryVersion,inFlight)),recovered);
+ assert.deepEqual(status(recovered.token),{status:'active'});
+ const fullRevoke=prepare(admin,staff,'revoke',boundaryVersion+1);
+ assert.equal(JSON.parse(write(admin,staff,'revoke',true,boundaryVersion+1,fullRevoke)).outcome,'applied');
+ assert.deepEqual(status(recovered.token),{status:'invalid'});
+ assert.deepEqual(JSON.parse(write(admin,staff,'revoke',true,boundaryVersion+1,fullRevoke)),{outcome:'applied',version:boundaryVersion+2});
  sql('update public.ech_badge_demo_config set enabled=false;');assert.deepEqual(status(third),{status:'invalid'});write(admin,staff,'revoke',false);
  sql('set role anon; select * from public.ech_badge_demo_tokens;',false);sql('set role authenticated; update public.ech_badge_demo_config set enabled=true;',false);
  console.log('PASS real profile/membership, manager scope, default-off, status-only, rotation, revocation and ACLs (fictional local PostgreSQL)');

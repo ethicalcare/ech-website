@@ -11,6 +11,8 @@ create table public.ech_badge_demo_tokens (
 create table public.ech_badge_demo_receipts (operation_id uuid primary key, actor_id uuid not null, subject_id uuid not null, action text not null, expected_version bigint not null, result_version bigint not null);
 -- The database, not the caller, allocates actor-bound operation IDs.
 create table public.ech_badge_demo_preparations (operation_id uuid primary key, actor_id uuid not null, subject_id uuid not null, action text not null, expected_version bigint not null);
+-- Keep the issuance count independent of the potentially unbounded revoke history.
+create index ech_badge_demo_issue_preparations_idx on public.ech_badge_demo_preparations (operation_id) where action='issue';
 alter table public.ech_badge_demo_preparations enable row level security;
 revoke all on public.ech_badge_demo_preparations from public,anon,authenticated,service_role;
 alter table public.ech_badge_demo_config enable row level security;
@@ -51,12 +53,23 @@ begin
   if not found then raise sqlstate 'PT403'; end if;
   if (actor.application_admin or (actor.delegated_user_admin and actor.operational_role='manager' and not actor.technical_admin and public.ech_managed_account(target))) is not true then raise sqlstate 'PT403'; end if;
   if p_action is null or p_action not in ('read','prepare-issue','prepare-revoke','issue','revoke') or (p_action<>'read' and (p_version is null or p_version<0)) or (p_action in ('issue','revoke') and p_operation is null) or (p_action in ('prepare-issue','prepare-revoke') and p_operation is not null) then raise sqlstate 'PT400'; end if;
+  -- Reject snapshot isolation: a stale snapshot could defeat the serialized count.
+  -- Acquire this issuance-only lock before the profile lock so an issuance queued
+  -- at capacity cannot hold that profile while a revocation waits for it.
+  if p_action='prepare-issue' then
+    if pg_catalog.current_setting('transaction_isolation') <> 'read committed' then raise sqlstate 'PT503'; end if;
+    perform pg_catalog.pg_advisory_xact_lock(728401923, 1);
+    if (select count(*) from public.ech_badge_demo_preparations where action='issue') >= 10000 then
+      raise sqlstate 'PT503';
+    end if;
+  end if;
   perform 1 from public.ech_staff_profiles where staff_id=p_subject for update;
   if not found then raise sqlstate 'PT404'; end if;
   select * into badge from public.ech_badge_demo_tokens where subject_id=p_subject;
   v:=coalesce(badge.version,0);
   if p_action='read' then return jsonb_build_object('version',v,'active',coalesce(badge.active,false)); end if;
   if p_action in ('prepare-issue','prepare-revoke') then
+    -- The issuance-only capacity check above never applies to revocation.
     new_operation:=gen_random_uuid();
     insert into public.ech_badge_demo_preparations values(new_operation,auth.uid(),p_subject,substring(p_action from 9),p_version);
     return jsonb_build_object('operationId',new_operation);
