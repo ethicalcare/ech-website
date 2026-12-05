@@ -13,3 +13,9 @@ test('fictional status is default-off, no-store and fail-closed',async()=>{
   r=await verifyFictionalBadge(req(),env,fake);assert.equal(r.status,503);assert.deepEqual(await r.json(),{status:'unavailable'});assert.equal(r.headers.get('cache-control'),'no-store');
  }
 });
+test('application gate temporarily blocks the handler without changing provider status',async()=>{
+ let calls=0;const provider=async()=>{calls++;return Response.json({status:'active'});};
+ let r=await verifyFictionalBadge(req(),env,provider);assert.deepEqual(await r.json(),{status:'active'});
+ r=await verifyFictionalBadge(req(),{...env,ECH_FICTIONAL_BADGE_ENABLED:'false'},provider);assert.equal(r.status,404);assert.deepEqual(await r.json(),{status:'unavailable'});assert.equal(calls,1);
+ r=await verifyFictionalBadge(req(),env,provider);assert.deepEqual(await r.json(),{status:'active'});assert.equal(calls,2);
+});

@@ -55,11 +55,27 @@ try {
  const prepare=(actor,target,action,version)=>JSON.parse(sql(`${as(actor)} select public.ech_badge_demo_write('${target}','prepare-${action}',${version},null);`)).operationId;
  const write=(actor,target,action='issue',ok=true,version=null,op=null)=>{version??=0;if(!op&&ok===true)op=prepare(actor,target,action,version);op??=randomUUID();return sql(`${as(actor)} select public.ech_badge_demo_write('${target}','${action}',${version},'${op}');`,ok);};
  const status=t=>JSON.parse(sql(`set role anon; select public.ech_badge_demo_status('${t}');`));
+ assert.equal(sql('select enabled from public.ech_badge_demo_config where singleton;'),'f');
  write(admin,staff,'issue',false);assert.deepEqual(status('0'.repeat(64)),{status:'invalid'});
  sql('update public.ech_badge_demo_config set enabled=true;');
  write(staff,staff,'issue',false);write(plain,staff,'issue',false);write(delegated,outside,'issue',false);write(admin,missing,'issue',false);
  sql(`${as(admin)} set fixture.session_active='off'; select public.ech_badge_demo_write('${staff}','issue',0,'${randomUUID()}');`,false);
  const first=JSON.parse(write(delegated,staff)).token;assert.match(first,/^[0-9a-f]{64}$/);assert.deepEqual(status(first),{status:'active'});
+ if(process.env.ECH_TEST_QR==='1') {
+  const link='https://example.invalid/fictional-badge/#'+first;
+  const qr=spawnSync('/usr/bin/swift',['tests/fictional-badge-qr.swift',link],{encoding:'utf8',env,timeout:120000});
+  assert.ifError(qr.error);assert.equal(qr.status,0,qr.stderr);
+  const decoded=new URL(qr.stdout.trim());assert.equal(decoded.href,link);
+  assert.deepEqual(status(decoded.hash.slice(1)),{status:'active'});
+  assert.deepEqual(status('0'.repeat(64)),{status:'invalid'});
+  console.log('PASS fictional issued QR generated, decoded and checked against local database');
+ }
+ assert.deepEqual(status('0'.repeat(64)),{status:'invalid'});
+ // A gate disable is temporary, unlike token revocation or loss of eligibility.
+ sql('update public.ech_badge_demo_config set enabled=false;');
+ assert.deepEqual(status(first),{status:'invalid'});write(admin,staff,'revoke',false,1);
+ sql('update public.ech_badge_demo_config set enabled=true;');
+ assert.deepEqual(status(first),{status:'active'});
  const second=JSON.parse(write(admin,staff,'issue',true,1)).token;assert.notEqual(first,second);assert.deepEqual(status(first),{status:'invalid'});assert.deepEqual(status(second),{status:'active'});
  sql(`update public.ech_memberships set active=false where user_id='${staff}';`);assert.deepEqual(status(second),{status:'invalid'});write(admin,staff,'issue',false);
  sql(`update public.ech_memberships set active=true where user_id='${staff}';`);assert.deepEqual(status(second),{status:'invalid'});write(delegated,staff,'revoke',true,3);assert.deepEqual(status(second),{status:'invalid'});
@@ -76,6 +92,9 @@ try {
  assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,v,op)),lost);
  assert.deepEqual(JSON.parse(write(admin,staff,'revoke',true,v)),{outcome:'conflict',version:v+1});
  const revoke=JSON.parse(write(admin,staff,'revoke',true,v+1));assert.equal(revoke.outcome,'applied');
+ assert.deepEqual(status(lost.token),{status:'invalid'});
+ sql('update public.ech_badge_demo_config set enabled=false; update public.ech_badge_demo_config set enabled=true;');
+ assert.deepEqual(status(lost.token),{status:'invalid'});
  assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,v,op)),{outcome:'superseded',version:v+2});
  assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,v+1)),{outcome:'conflict',version:v+2});
  write(admin,staff,'revoke',false,v,op);
