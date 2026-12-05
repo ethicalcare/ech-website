@@ -16,8 +16,8 @@ const button=(root,label)=>root.root.findAllByType('button').find(n=>text(n)===l
 const field=(root,label)=>root.root.findAllByProps({'aria-label':label})[0];
 const read=(id,manager,version=0,windows=[],conflicts=[])=>({schema:1,id,version,employmentType:'unclassified',windows,...(manager?{conflicts}:{})});
 const window={start:'2027-01-02T17:00:00.000Z',end:'2027-01-02T19:00:00.000Z',kind:'unavailable'};
-function fixture({manager=false,failSave=false,failRefresh=false}={}){
- const requests=[];let version=0,windows=[],release;
+function fixture({manager=false,failSave=false,failRefresh=false,initialWindows=[]}={}){
+ const requests=[];let version=0,windows=initialWindows,release;
  const hold=new Promise(resolve=>{release=resolve;});
  const fetcher=async(path,opts)=>{
   const url=new URL(path,'https://fixture.invalid');const body=opts.body&&JSON.parse(opts.body);
@@ -108,5 +108,58 @@ test('manager conflict display uses authenticated read and retains selected prof
   assert.match(JSON.stringify(root.toJSON()),/10000000-0000-4000-8000-000000000004/);
   assert.match(JSON.stringify(root.toJSON()),/Overlaps an unavailable window/);
   assert.equal(field(root,'Availability').props.value,'Original');
+ }finally{if(root)await act(async()=>root.unmount());}
+});
+
+test('manager classification save preserves untouched subminute window boundaries',async()=>{
+ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+ const original={start:'2027-01-02T17:00:23.123Z',end:'2027-01-02T19:00:45.456Z',kind:'unavailable'};
+ const f=fixture({manager:true,initialWindows:[original]});let root;
+ try{
+  await act(async()=>{root=create(React.createElement(StaffProfiles,{session:session(M,true),fetcher:f.fetcher}));});
+  await act(async()=>button(root,'Fictional A').props.onClick());
+  await act(async()=>field(root,'Employment classification').props.onChange({target:{value:'part_time'}}));
+  await act(async()=>{await root.root.findAllByType('form').find(n=>n.props['aria-label']==='Future availability form').props.onSubmit({preventDefault(){}});});
+  assert.deepEqual(f.requests.find(r=>r.body?.action==='futureAvailability').body.windows,[original]);
+  await act(async()=>field(root,'Future window 1 start').props.onChange({target:{value:'2027-01-02T10:01'}}));
+  await act(async()=>{await root.root.findAllByType('form').find(n=>n.props['aria-label']==='Future availability form').props.onSubmit({preventDefault(){}});});
+  await act(async()=>field(root,'Future window 1 start').props.onChange({target:{value:'2027-01-02T10:00'}}));
+  await act(async()=>{await root.root.findAllByType('form').find(n=>n.props['aria-label']==='Future availability form').props.onSubmit({preventDefault(){}});});
+  assert.equal(f.requests.filter(r=>r.body?.action==='futureAvailability').at(-1).body.windows[0].start,'2027-01-02T17:00:00.000Z');
+ }finally{if(root)await act(async()=>root.unmount());}
+});
+
+test('staff saves once, reopens saved data and loads 101 separate historical rows',async()=>{
+ globalThis.IS_REACT_ACT_ENVIRONMENT=true;const f=fixture();let root;
+ const rows=Array.from({length:101},(_,i)=>({start:new Date(Date.UTC(2025,0,1+i,17)).toISOString(),end:new Date(Date.UTC(2025,0,1+i,18)).toISOString(),kind:'available'}));
+ const cutoff='2026-12-01T00:00:00.000Z';let stale=true;
+ const fetcher=async(path,opts)=>{
+  const u=new URL(path,'https://fixture.invalid');
+  if(u.searchParams.get('view')==='futureAvailabilityHistory'){
+   const after=u.searchParams.get('after');assert.equal(u.searchParams.get('id'),A);
+   if(after){assert.equal(after,rows[99].start);assert.equal(u.searchParams.get('version'),'1');assert.equal(u.searchParams.get('cutoff'),cutoff);if(stale){stale=false;return Response.json({error:{message:'Changed'}},{status:409});}}
+   return Response.json({schema:2,id:A,version:1,cutoff,history:after?rows.slice(100):rows.slice(0,100),nextAfter:after?null:rows[99].start});
+  }
+  return f.fetcher(path,opts);
+ };
+ try{
+  await act(async()=>{root=create(React.createElement(StaffProfiles,{session:session(A),fetcher}));});
+  await act(async()=>button(root,'Add future window').props.onClick());
+  await act(async()=>field(root,'Future window 1 start').props.onChange({target:{value:'2027-01-02T10:00'}}));
+  await act(async()=>field(root,'Future window 1 end').props.onChange({target:{value:'2027-01-02T12:00'}}));
+  await act(async()=>{await root.root.findAllByType('form').find(n=>n.props['aria-label']==='Future availability form').props.onSubmit({preventDefault(){}});});
+  assert.equal(f.requests.filter(r=>r.body?.action==='futureAvailability').length,1);
+  await act(async()=>root.unmount());
+  await act(async()=>{root=create(React.createElement(StaffProfiles,{session:session(A),fetcher}));});
+  assert.equal(field(root,'Future window 1 start').props.value,'2027-01-02T10:00');
+  await act(async()=>button(root,'View history').props.onClick());
+  await act(async()=>button(root,'Load more history').props.onClick());
+  assert.ok(button(root,'View history'));assert.equal(field(root,'Availability history').findAllByType('li').length,0);
+  await act(async()=>button(root,'View history').props.onClick());
+  await act(async()=>button(root,'Load more history').props.onClick());
+  const section=field(root,'Availability history');assert.equal(section.findAllByType('li').length,101);
+  assert.equal(new Set(section.findAllByType('li').map(text)).size,101);
+  assert.equal(field(root,'Future window 1 start').props.value,'2027-01-02T10:00');
+  assert.equal(root.root.findAllByProps({'aria-label':'Future window 2 start'}).length,0);
  }finally{if(root)await act(async()=>root.unmount());}
 });

@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {fictionalSources} from './operations-final-schema-plan.js';
+import {readStaffFutureAvailability,readStaffFutureAvailabilityPage,saveStaffFutureAvailability} from '../lib/admin/staff-future-availability.js';
 const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('PG')));
 env.LC_ALL='C';
 const bin=cmd=>`/opt/homebrew/opt/postgresql@18/bin/${cmd}`;
@@ -58,7 +59,7 @@ try{
  create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
  insert into auth.users(id,email,email_confirmed_at) values('${owner}','owner@example.invalid',now());`);
  const sources=fictionalSources(owner);
- for(const source of sources)sql(source.sql);
+ for(const source of sources)if(!/20261203001[456]00_/u.test(source.file))sql(source.sql);
  if(!sources.some(s=>s.file.endsWith('20261203000200_staff_profile_schedule_vacation.sql')))
    sql(readFileSync('migrations/20261203000200_staff_profile_schedule_vacation.sql','utf8'));
  if(!sources.some(s=>s.file.endsWith('20261203000400_staff_future_availability.sql')))
@@ -77,6 +78,85 @@ try{
  insert into public.ech_schedule_worker_qualifications(worker_id,service,review_ref) values('${worker}','Home support','fictional review');
  insert into public.ech_schedule_worker_availability(worker_id,starts_at,ends_at) values('${worker}','2027-01-01 00:00+00','2027-01-05 00:00+00');`);
  sql(`${ownerCtx} select public.ech_staff_profile_store_write('${staff}',0,'initialized',null)`);
+ const legacyDefinition=sql("select pg_get_functiondef('public.ech_staff_future_availability_save(uuid,bigint,text,jsonb)'::regprocedure)");
+ // Guard must be installed before the new writer is enabled.
+ sql(readFileSync('migrations/20261203001400_experimental_history_guard.sql','utf8'));
+ // Experimental additive path only; rollback retains the original fixture state.
+ // Model a provider's nonstandard default grant, then prove v2 removes it.
+ sql('create role fictional_extra; alter default privileges in schema public grant execute on functions to fictional_extra');
+ sql(readFileSync('migrations/20261203001500_experimental_future_availability_save_v2.sql','utf8'));
+ sql(readFileSync('migrations/20261203001600_experimental_future_availability_paged_read.sql','utf8'));
+ assert.equal(sql("select has_function_privilege('fictional_extra','public.ech_staff_future_availability_save_v2(uuid,bigint,text,jsonb)','execute')"),'f');
+ assert.equal(sql("select has_function_privilege('fictional_extra','public.ech_staff_future_availability_read_v2(uuid,timestamptz,timestamptz,bigint)','execute')"),'f');
+ assert.equal(sql("select has_function_privilege('anon','public.ech_staff_future_availability_save_v2(uuid,bigint,text,jsonb)','execute')"),'f');
+ assert.equal(sql("select has_function_privilege('authenticated','public.ech_staff_future_availability_save_v2(uuid,bigint,text,jsonb)','execute')"),'t');
+ // Even an empty history must not allow the legacy writer to alter new data.
+ rejected(save(staffCtx,0,'unclassified',[unavailable]),/Availability changed\. Refresh/);
+ assert.equal(sql(`select count(*) from public.ech_staff_future_availability_windows where staff_id='${staff}'`),'0');
+ const experimentalOutput=sql(`begin;
+ insert into public.ech_staff_future_availability(staff_id,version,employment_type) values('${staff}',1,'unclassified');
+ insert into public.ech_staff_future_availability_windows(staff_id,starts_at,ends_at,kind)
+ select '${staff}',now()-interval '200 days'+n*interval '1 day',now()-interval '200 days'+n*interval '1 day'+interval '1 hour','available' from generate_series(1,101) n;
+ ${staffCtx}
+ select public.ech_staff_future_availability_save_v2('${staff}',1,'unclassified','${JSON.stringify([unavailable])}'::jsonb);
+ with first_page as (select public.ech_staff_future_availability_read_v2('${staff}') as p),
+ second_page as (select p,public.ech_staff_future_availability_read_v2('${staff}',(p->>'cutoff')::timestamptz,(p->>'nextAfter')::timestamptz,(p->>'version')::bigint) as q from first_page)
+ select jsonb_build_object('first',p->'history','second',q->'history','windows',q->'windows','next',q->'nextAfter') from second_page;
+ reset role;
+ select count(*) from public.ech_staff_future_availability_windows where staff_id='${staff}' and starts_at<now();
+ rollback;`).split('\n');
+ assert.deepEqual(JSON.parse(experimentalOutput[0]),{status:'saved',version:2,employmentType:'unclassified',windows:[unavailable]});
+ const pages=JSON.parse(experimentalOutput[1]);
+ assert.equal(pages.first.length,100);assert.equal(pages.second.length,1);assert.equal(pages.next,null);
+ assert.equal(new Set([...pages.first,...pages.second].map(w=>w.start)).size,101);
+ assert.equal(pages.windows.length,1);assert.equal(new Date(pages.windows[0].start).toISOString(),unavailable.start);
+ assert.equal(experimentalOutput[2],'101');
+ rejected(`${strangerCtx} select public.ech_staff_future_availability_save_v2('${staff}',0,'unclassified','[]')`,/PT403/);
+ console.log('PASS experimental v2 receipt with 101 historical rows, rollback, and self-only access');
+ // The service talks through a fictional PostgREST transport to the real SQL RPCs.
+ // Each sql() invocation is a separate committed PostgreSQL session/transaction.
+ sql(`insert into public.ech_staff_future_availability(staff_id,version,employment_type) values('${staff}',1,'unclassified');
+ insert into public.ech_staff_future_availability_windows(staff_id,starts_at,ends_at,kind)
+ select '${staff}',date_trunc('second',now())-interval '200 days'+n*interval '1 day',date_trunc('second',now())-interval '200 days'+n*interval '1 day'+interval '1 hour','available' from generate_series(1,101) n;`);
+ const current={member:{user_id:staff,active:true,operational_role:'staff',application_admin:false,technical_admin:false,delegated_user_admin:false},config:{base:'https://fictional.invalid',key:'fictional'},token:'fictional'};
+ const quote=value=>value===null?'null':`'${String(value).replaceAll("'","''")}'`;
+ const transport=async(url,init)=>{
+   const name=url.split('/').at(-1),b=JSON.parse(init.body);
+   let args;
+   if(name==='ech_staff_future_availability_read_v2')args=[quote(b.p_staff),quote(b.p_cutoff),quote(b.p_after),b.p_version===null?'null':String(b.p_version)].join(',');
+   else if(name==='ech_staff_future_availability_save_v2')args=[quote(b.p_staff),String(b.p_expected_version),quote(b.p_employment_type),quote(JSON.stringify(b.p_windows))+'::jsonb'].join(',');
+   else throw Error('Unexpected RPC '+name);
+   return Response.json(JSON.parse(sql(`${staffCtx} select public.${name}(${args})`)));
+ };
+ const serviceSaved=await saveStaffFutureAvailability(current,{action:'futureAvailability',id:staff,expectedVersion:1,employmentType:'unclassified',windows:[unavailable]},transport);
+ assert.equal(serviceSaved.version,2);assert.deepEqual(serviceSaved.windows,[unavailable]);
+ const reopened=await readStaffFutureAvailability(current,staff,transport);assert.equal(reopened.version,2);assert.deepEqual(reopened.windows,[unavailable]);
+ const page1=await readStaffFutureAvailabilityPage(current,staff,new URLSearchParams(),transport);
+ const page2=await readStaffFutureAvailabilityPage(current,staff,new URLSearchParams({cutoff:page1.cutoff,after:page1.nextAfter,version:String(page1.version)}),transport);
+ assert.equal(page1.history.length,100);assert.equal(page2.history.length,1);assert.equal(new Set([...page1.history,...page2.history].map(w=>w.start)).size,101);
+ assert.equal(sql(`select count(*) from public.ech_staff_future_availability_windows where staff_id='${staff}' and starts_at<now()`),'101');
+ console.log('PASS actual service save and reopened read across committed fictional PostgreSQL sessions; 101 distinct history entries');
+ // Legacy save must abort its entire transaction, preserving version and every row.
+ const snapshot=sql(`select jsonb_build_object('v',(select version from public.ech_staff_future_availability where staff_id='${staff}'),'rows',(select jsonb_agg(to_jsonb(w) order by starts_at) from public.ech_staff_future_availability_windows w where staff_id='${staff}'))`);
+ rejected(save(staffCtx,2,'unclassified',[unavailable]),/Availability changed\. Refresh the application before saving/);
+ assert.equal(sql(`select jsonb_build_object('v',(select version from public.ech_staff_future_availability where staff_id='${staff}'),'rows',(select jsonb_agg(to_jsonb(w) order by starts_at) from public.ech_staff_future_availability_windows w where staff_id='${staff}'))`),snapshot);
+ assert.equal(read(staffCtx).version,2); // legacy read remains available at SQL layer
+ console.log('PASS guard aborts legacy save atomically while preserving legacy reads');
+ // A legacy caller queued behind a v2 transaction cannot erase the retained rows.
+ const v2Holding=sessionProcess();
+ v2Holding.send(`begin;${staffCtx} select public.ech_staff_future_availability_save_v2('${staff}',2,'unclassified','${JSON.stringify([unavailable])}'::jsonb); select 'V2_HOLDING';`);
+ await until(()=>v2Holding.output().includes('V2_HOLDING'),'v2 transaction holding lock');
+ const legacyWaiting=sessionProcess();legacyWaiting.send(`${save(staffCtx,3,'unclassified',[unavailable])};`);legacyWaiting.child.stdin.end();
+ await waitForAdvisoryWaiter();
+ v2Holding.send('commit;');v2Holding.child.stdin.end();
+ assert.equal((await v2Holding.done).code,0);
+ const legacyResult=await legacyWaiting.done;
+ assert.notEqual(legacyResult.code,0);assert.match(legacyResult.errors,/Availability changed\. Refresh/);
+ assert.equal(sql(`select count(*) from public.ech_staff_future_availability_windows where staff_id='${staff}' and starts_at<now()`),'101');
+ assert.equal(read(staffCtx).version,3);
+ console.log('PASS queued legacy writer rejected after committed v2 transaction; 101 rows preserved');
+ // Remove the guard only in this disposable database to run pre-cutover baseline tests.
+ sql(`drop trigger ech_guard_retained_availability_history on public.ech_staff_future_availability_windows; delete from public.ech_staff_future_availability_windows where staff_id='${staff}';delete from public.ech_staff_future_availability where staff_id='${staff}'; ${legacyDefinition}`);
  assert.deepEqual(read(ownerCtx),{version:0,employmentType:'unclassified',windows:[],conflicts:[]});
  assert.deepEqual(read(staffCtx),{version:0,employmentType:'unclassified',windows:[],conflicts:null});
  rejected(save(staffCtx,0,'full_time',[unavailable]),/PT403/);
