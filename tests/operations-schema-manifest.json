@@ -137,6 +137,10 @@
     {
       "file": "migrations/20261119000100_staff_profile_authenticated_boundary.sql",
       "sha256": "41d1219e8e7ca3848f3f1a73ebcc2a3c75dc2c91fc3a349769fc5cc1704f183c"
+    },
+    {
+      "file": "migrations/20261204000100_fictional_badge.sql",
+      "sha256": "92e93bec0633edc44fbf85b83c2fe860817dadb48e3a685714cbfcd76ead7852"
     }
   ]
 }
