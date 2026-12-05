@@ -1,5 +1,13 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import QRCode from 'qrcode/lib/core/qrcode.js';
+function BadgeQR({link}:{link:string}){
+ const matrix=QRCode.create(link,{errorCorrectionLevel:'M'}).modules;
+ const size=matrix.size,quiet=4;
+ const path:string[]=[];
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++)if(matrix.get(y,x))path.push(`M${x+quiet} ${y+quiet}h1v1h-1z`);
+ return <svg aria-label="Badge QR code" role="img" viewBox={`0 0 ${size+quiet*2} ${size+quiet*2}`} width="256" height="256" shapeRendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d={path.join('')} fill="black"/></svg>;
+}
 type Pending={subject:string;action:'issue'|'revoke';version:number;operationId:string;binding:string;actorBinding:string};
 const prefix='fictional-badge-operation:';
 const inFlight=new Set<string>();
@@ -103,6 +111,6 @@ export function StaffBadge({id,fetcher}:{id:string;fetcher:typeof fetch}) {
   <button type="button" disabled={busy||storageError||pending.length>0} onClick={()=>void act('revoke')}>Revoke badge</button>
   {storageError&&<p role="status">Badge storage unavailable. Actions are disabled.</p>}
   {pending.map(op=><div key={key(op)}>{op.actorBinding===actorBinding?<><p role="status">{shownOp&&key(shownOp)===key(op)&&link?'Save the link and acknowledge it, or retry the same action to recover it.':`An earlier ${op.action} action needs resolution. Retry the same action to resolve it.`}</p><button type="button" disabled={busy||inFlight.has(key(op))} onClick={()=>{const generation=active.current;if(generation)void submit(op,generation);}}>Retry same action</button></>:<p role="status">An action belongs to another account. Sign in as that account to resolve it.</p>}</div>)}
-  {message&&<p role="status">{message}</p>}{link&&<><label>Badge link <input readOnly value={link} onFocus={event=>event.currentTarget.select()}/></label><button type="button" disabled={busy||storageError} onClick={acknowledge}>I saved the link</button></>}
+  {message&&<p role="status">{message}</p>}{link&&<><BadgeQR link={link}/><label>Badge link <input readOnly value={link} onFocus={event=>event.currentTarget.select()}/></label><button type="button" disabled={busy||storageError} onClick={acknowledge}>I saved the link</button></>}
  </section>;
 }

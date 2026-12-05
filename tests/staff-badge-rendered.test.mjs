@@ -5,6 +5,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {onRequest as middleware} from '../functions/_middleware.js';
 import React from 'react';
+import jsQR from 'jsqr';
 import {create,act} from 'react-test-renderer';
 const require=createRequire(import.meta.url);
 const bundle=await build({entryPoints:[new URL('../admin-src/app/shared/StaffBadge.tsx',import.meta.url).pathname],bundle:true,write:false,platform:'node',format:'esm',jsx:'automatic',plugins:[{name:'react',setup(b){b.onResolve({filter:/^react(?:\/.*)?$/},a=>({path:pathToFileURL(require.resolve(a.path)).href,external:true}));}}]});
@@ -35,7 +36,14 @@ test('badge controls default off and issue/revoke selected profile only when ena
   assert.match(JSON.stringify(root.toJSON()),/Action unconfirmed/);
   await act(async()=>button('Retry same action').props.onClick());
   assert.equal(root.root.findByType('input').props.value,'https://public.example.invalid/fictional-badge/#'+'a'.repeat(64));
+  const svg=root.root.findByProps({'aria-label':'Badge QR code'});
+  const n=Number(svg.props.viewBox.split(' ')[2]), scale=4, width=n*scale;
+  const pixels=new Uint8ClampedArray(width*width*4).fill(255);
+  const path=svg.findByType('path').props.d;
+  for(const match of path.matchAll(/M(\d+) (\d+)h1v1h-1z/g)){const x=Number(match[1])*scale,y=Number(match[2])*scale;for(let dy=0;dy<scale;dy++)for(let dx=0;dx<scale;dx++){const at=((y+dy)*width+x+dx)*4;pixels[at]=pixels[at+1]=pixels[at+2]=0;}}
+  assert.equal(jsQR(pixels,width,width)?.data,root.root.findByType('input').props.value);
   await act(async()=>button('I saved the link').props.onClick());assert.equal(window.localStorage.length,0);
+  assert.equal(root.root.findAllByProps({'aria-label':'Badge QR code'}).length,0);
   await act(async()=>button('Revoke badge').props.onClick());assert.equal(root.root.findAllByType('input').length,0);
   assert.match(JSON.stringify(root.toJSON()),/revoke action was applied/);const posts=calls.filter(([,o])=>o.method==='POST').map(([,o])=>JSON.parse(o.body));assert.deepEqual(posts.map(x=>x.action),['read','issue','issue','read','read','revoke']);assert.deepEqual(posts[1],posts[2]);
  }finally{if(root)await act(async()=>root.unmount());delete globalThis.window;}
