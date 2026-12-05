@@ -1,12 +1,18 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import QRCode from 'qrcode/lib/core/qrcode.js';
+// The package's internal JS lacks complete TypeScript declarations; type only the API used here.
+const qrEncoder=QRCode as unknown as {create:(value:string,options:{errorCorrectionLevel:'M'})=>{modules:{size:number;get:(row:number,column:number)=>boolean}}};
 function BadgeQR({link}:{link:string}){
- const matrix=QRCode.create(link,{errorCorrectionLevel:'M'}).modules;
- const size=matrix.size,quiet=4;
- const path:string[]=[];
- for(let y=0;y<size;y++)for(let x=0;x<size;x++)if(matrix.get(y,x))path.push(`M${x+quiet} ${y+quiet}h1v1h-1z`);
- return <svg aria-label="Badge QR code" role="img" viewBox={`0 0 ${size+quiet*2} ${size+quiet*2}`} width="256" height="256" shapeRendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d={path.join('')} fill="black"/></svg>;
+ try{
+  const matrix=qrEncoder.create(link,{errorCorrectionLevel:'M'}).modules;
+  const size=matrix.size,quiet=4;
+  const path:string[]=[];
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++)if(matrix.get(y,x))path.push(`M${x+quiet} ${y+quiet}h1v1h-1z`);
+  return <svg aria-label="Badge QR code" role="img" viewBox={`0 0 ${size+quiet*2} ${size+quiet*2}`} width="256" height="256" shapeRendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d={path.join('')} fill="black"/></svg>;
+ }catch{
+  return <p role="status">QR code unavailable. Save the badge link securely instead.</p>;
+ }
 }
 type Pending={subject:string;action:'issue'|'revoke';version:number;operationId:string;binding:string;actorBinding:string};
 const prefix='fictional-badge-operation:';

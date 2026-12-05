@@ -203,6 +203,23 @@ test('delayed read and revoke results are described as historical',async()=>{
  try{await act(async()=>{root=create(React.createElement(StaffBadge,{id,fetcher}));});await act(async()=>root.root.findAllByType('button')[0].props.onClick());await act(async()=>{late.resolve(Response.json({version:1,active:true}));await late.promise;});assert.match(JSON.stringify(root.toJSON()),/may have been revoked or replaced; check current status before use/);await act(async()=>root.root.findAllByType('button').find(b=>b.props.children==='I saved the link').props.onClick());await act(async()=>root.root.findAllByType('button')[1].props.onClick());assert.match(JSON.stringify(root.toJSON()),/revoke action was applied/);assert.doesNotMatch(JSON.stringify(root.toJSON()),/Badge revoked/);}finally{if(root)await act(async()=>root.unmount());delete globalThis.window;}
 });
 
+test('QR encoder failure preserves link and acknowledgment without disclosing error',async()=>{
+ const entry=new URL('../admin-src/app/shared/StaffBadge.tsx',import.meta.url).pathname;
+ const result=await build({entryPoints:[entry],bundle:true,write:false,platform:'node',format:'esm',jsx:'automatic',plugins:[{name:'failing-qr',setup(b){b.onResolve({filter:/^qrcode\/lib\/core\/qrcode\.js$/},()=>({path:'qr',namespace:'failure'}));b.onLoad({filter:/.*/,namespace:'failure'},()=>({contents:"export default {create(link) {throw new Error('encoder secret '+link)}}",loader:'js'}));b.onResolve({filter:/^react(?:\/.*)?$/},a=>({path:pathToFileURL(require.resolve(a.path)).href,external:true}));}}]});
+ const module=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+ const BrokenBadge=adapted(module.StaffBadge);let root,reads=0;const errors=[],originalError=console.error;
+ const fetcher=async(_,opts)=>{if(opts.method==='GET')return Response.json({enabled:true,publicOrigin:'https://public.example.invalid'});const body=JSON.parse(opts.body);if(body.action==='read')return Response.json({version:reads++?1:0,active:reads>1});return Response.json({outcome:'applied',version:1,token:'a'.repeat(64)});};
+ globalThis.window=makeWindow();console.error=(...args)=>errors.push(args.map(String).join(' '));
+ try{
+  await act(async()=>{root=create(React.createElement(BrokenBadge,{id,fetcher}));});
+  await act(async()=>root.root.findAllByType('button')[0].props.onClick());
+  assert.equal(root.root.findByType('input').props.value,'https://public.example.invalid/fictional-badge/#'+'a'.repeat(64));
+  const visible=JSON.stringify(root.toJSON());assert.match(visible,/QR code unavailable/);assert.doesNotMatch(visible,/encoder secret/);assert.equal(window.localStorage.length,1);
+  await act(async()=>root.root.findAllByType('button').find(b=>b.props.children==='I saved the link').props.onClick());
+  assert.equal(window.localStorage.length,0);assert.equal(root.root.findAllByType('input').length,0);assert.doesNotMatch(errors.join(' '),/encoder secret|a{64}/);
+ }finally{console.error=originalError;if(root)await act(async()=>root.unmount());delete globalThis.window;}
+});
+
 test('failed acknowledgment retains receipt and hides the link',async()=>{
  let root;let reads=0;const fetcher=async(_,opts)=>{if(opts.method==='GET')return Response.json({enabled:true,publicOrigin:'https://public.example.invalid'});const op=JSON.parse(opts.body);if(op.action==='read')return Response.json({version:reads++?1:0,active:reads>1});return Response.json({outcome:'applied',version:1,token:'a'.repeat(64)});};
  globalThis.window=makeWindow();window.localStorage.removeItem=()=>{throw Error('blocked');};
