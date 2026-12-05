@@ -70,6 +70,8 @@ async function withPhoneFixture({
         const json = value=>route.fulfill({json:value});
         if(url.pathname==='/favicon.ico'&&!url.search)return route.fulfill({status:204});
         if(url.pathname==='/api/admin/session'&&!url.search)return json(signedIn);
+        // Badge feature is disabled in this unrelated fictional profile fixture.
+        if(url.pathname==='/api/admin/fictional-badge'&&!url.search)return route.fulfill({status:404,json:{error:{code:'not_found'}}});
         if(staffProfileFixture){
           const result=staffProfileFixture(url);
           if(result!==undefined)return json(result);
