@@ -169,6 +169,22 @@
     {
       "file": "migrations/20261203000800_family_portal.sql",
       "sha256": "daa693e5ae05abf9a5e3c6503bf8d7c5ebda0f59f2078cc02efd3ee28947a8e1"
+    },
+    {
+      "file": "migrations/20261203001400_experimental_history_guard.sql",
+      "sha256": "ed04703803bc8381bd1db7083480d4495a831b2ab69712a249b404e774ec0463"
+    },
+    {
+      "file": "migrations/20261203001500_experimental_future_availability_save_v2.sql",
+      "sha256": "60175d923e51e6eacbd12cfcf4435cf5703c2a560b50bdf4e499087f76fa4081"
+    },
+    {
+      "file": "migrations/20261203001600_experimental_future_availability_paged_read.sql",
+      "sha256": "dc555fdedf53ccecf728e4f7869c40990a9410d5978990c9b6e1bb62aaa38ec9"
+    },
+    {
+      "file": "migrations/20261204000100_fictional_badge.sql",
+      "sha256": "92e93bec0633edc44fbf85b83c2fe860817dadb48e3a685714cbfcd76ead7852"
     }
   ]
 }

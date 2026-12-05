@@ -16,6 +16,7 @@ async function fixture(browser,{fixedNow=null,reads=true,scheduleStatus=200,hold
   if(u.origin!==origin){unexpected.push(r.url());return route.abort();}
   if(assets.has(u.pathname)&&r.method()==='GET')return route.fulfill(assets.get(u.pathname));
   if(u.pathname==='/favicon.ico')return route.fulfill({status:204});
+  if(u.pathname==='/api/admin/fictional-badge'&&!u.search&&r.method()==='GET')return route.fulfill({status:404,json:{error:{code:'unavailable',message:'Fictional badges are disabled.'}}});
   if(u.pathname==='/api/admin/session'&&r.method()==='GET'&&holdSession)await sessionGate;
   if(u.pathname==='/api/admin/session'&&r.method()==='GET'&&sessionMode==='failed')return route.fulfill({status:503,json:{error:'fictional unavailable'}});
   if(u.pathname==='/api/admin/session'&&r.method()==='GET')return authorized?route.fulfill({json:{authenticated:true,principal:{id:actor,email:'fictional@ech-fixture.invalid',technicalAdmin,applicationAdmin,operationalRole:role},capabilities:[role==='staff'?'leads.read_assigned':'leads.read_all',...(create?['leads.create']:[]),...(applicationAdmin?['users.manage','backup.export']:[]),...(technicalAdmin?['admin.status']:[])],operationsFeatures:{reads,scheduleCommands,scheduleRecurrence:false,visitActions:false}}}):route.fulfill({status:403,json:{error:'fixture denied'}});

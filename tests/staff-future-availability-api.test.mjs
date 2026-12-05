@@ -14,11 +14,14 @@ function fixture(role='staff',options={}){
   if(url.endsWith('/auth/v1/user'))return Response.json({id:role==='manager'?other:id,email:'fictional@example.invalid'});
   if(url.includes('/ech_memberships?'))return Response.json([{user_id:role==='manager'?other:id,active:true,operational_role:role==='manager'?'manager':'staff',application_admin:role==='manager',technical_admin:false,delegated_user_admin:false,...options.member}]);
   if(url.endsWith('/ech_session_active'))return Response.json(options.active!==false);
-  if(url.endsWith('/ech_staff_future_availability_read'))return Response.json(options.read?options.read(snapshot):{...snapshot,conflicts:role==='manager'?snapshot.conflicts:null});
-  if(url.endsWith('/ech_staff_future_availability_save')){
+  if(url.endsWith('/ech_staff_future_availability_read_v2')){
+    const value=options.read?options.read(snapshot):{...snapshot,conflicts:role==='manager'?snapshot.conflicts:null};
+    return Response.json(value===null?null:{...value,cutoff:'2026-01-01T00:00:00+00:00',history:[],nextAfter:null});
+  }
+  if(url.endsWith('/ech_staff_future_availability_save_v2')){
     if(options.saveStatus)return Response.json({code:'PT409'}, {status:options.saveStatus});
     const request=JSON.parse(init.body);snapshot={version:snapshot.version+1,employmentType:request.p_employment_type,windows:request.p_windows,conflicts:[conflict]};
-    return Response.json(options.receipt??{status:'saved',version:snapshot.version});
+    return Response.json(options.receipt??{status:'saved',version:snapshot.version,employmentType:snapshot.employmentType,windows:snapshot.windows});
   }
   if(url.endsWith('/ech_staff_profile_store_read'))return Response.json({storageVersion:1,profile:{id,revision:1,name:'Fictional',workerType:'staff'},pending:null});
   throw new Error('Unexpected network call '+url);
@@ -29,7 +32,7 @@ const rpcCalls=f=>f.calls.filter(c=>c.url.includes('/rpc/ech_staff_future_availa
 test('staff default read excludes manager-only conflicts and unknown database fields',async()=>{
  const f=fixture(),response=await f.run('GET');
  assert.equal(response.status,200);assert.deepEqual(await response.json(),{schema:1,id,version:0,employmentType:'unclassified',windows:[]});
- assert.deepEqual(rpcCalls(f).map(c=>c.body),[{p_staff:id}]);assert(f.calls.every(c=>c.redirect==='manual'));
+ assert.deepEqual(rpcCalls(f).map(c=>c.body),[{p_staff:id,p_cutoff:null,p_after:null,p_version:null}]);assert(f.calls.every(c=>c.redirect==='manual'));
 });
 test('manager sees conflicting preserved visit only after scoped RPC, canonicalized timestamps',async()=>{
  const f=fixture('manager',{read:()=>({version:1,employmentType:'part_time',windows:[{start:'2090-01-02T18:00:00+00:00',end:'2090-01-02T20:00:00+00:00',kind:'unavailable'}],conflicts:[{...conflict,start:'2090-01-02T18:30:00+00:00'}],secret:'private'})});
@@ -47,7 +50,7 @@ test('manager sees missing casual coverage reason and rejects unknown reasons wi
 test('staff save pins classification, verifies receipt and reads back the exact replacement',async()=>{
  const f=fixture(),response=await f.run('POST','',body());assert.equal(response.status,200);
  const result=await response.json();assert.deepEqual(result,{status:'saved',schema:1,id,version:1,employmentType:'unclassified',windows:[win]});
- assert.deepEqual(rpcCalls(f).map(c=>c.url.split('/').at(-1)),['ech_staff_future_availability_read','ech_staff_future_availability_save','ech_staff_future_availability_read']);
+ assert.deepEqual(rpcCalls(f).map(c=>c.url.split('/').at(-1)),['ech_staff_future_availability_read_v2','ech_staff_future_availability_save_v2','ech_staff_future_availability_read_v2']);
  assert.deepEqual(rpcCalls(f)[1].body,{p_staff:id,p_expected_version:0,p_employment_type:'unclassified',p_windows:[win]});
 });
 test('manager classification and conflict readback do not mutate visit records',async()=>{

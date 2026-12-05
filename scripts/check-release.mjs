@@ -106,6 +106,11 @@ for (const path of files) {
         assert(!/<script(?![^>]*src=)[^>]*>[^<]+/i.test(text), "Family portal must not contain inline script payloads.");
         continue;
       }
+      if (name === "fictional-badge/index.html") {
+        assert(text.includes('<meta name="robots" content="noindex,nofollow,noarchive">'), "Fictional badge must remain out of search results.");
+        assert(text.includes('src="/fictional-badge/scan.js"'), "Fictional badge script is missing.");
+        continue;
+      }
       if (name === "404.html") {
         assert(text.includes('<meta name="robots" content="noindex,nofollow,noarchive">'), "The 404 page must remain out of search results.");
         assert(text.includes('<main class="inner-main" id="main">'), "The 404 page must include the main landmark.");
