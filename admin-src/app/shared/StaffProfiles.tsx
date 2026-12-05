@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {can,type Session} from './live-model';
+import {StaffBadge} from './StaffBadge';
 import {StaffProfileWorkspace,type CompleteProfile,type ProfileWorkspaceApi} from './StaffProfileWorkspace';
 type StaffOption={userId:string;displayName:string;active:boolean;operationalRole:string;applicationAdmin?:boolean;technicalAdmin?:boolean;delegatedUserAdmin?:boolean};
 type PendingResult={actor:string;loading:boolean;rows:StaffOption[];statuses:Map<string,boolean>;incomplete:boolean};
@@ -164,6 +165,6 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
    {error&&!snapshot&&!missing&&<button type="button" onClick={()=>refreshDetail(value=>value+1)}>Retry loading profile</button>}
    {!snapshot&&!error&&<p role="status">Loading staff profile…</p>}
    {missing&&manager&&<button disabled={busy} onClick={async()=>{const generation=apiGeneration;setBusy(true);try{const result=await call('staff-profile',{action:'initialize',id:selected});if(isCurrent(generation)){setSnapshot(result);setMissing(false);setError('');}}catch(e){if(isCurrent(generation))setError(e instanceof Error?e.message:'Profile could not be created.');}finally{if(isCurrent(generation))setBusy(false);}}}>Create staff profile</button>}
-   {snapshot&&snapshot.profile.id===selected&&<StaffProfileWorkspace key={selected} initialProfile={profile(snapshot)} mode={manager?'admin_direct':'staff_submission'} api={api} initialSubmissions={pending()} pendingReview={Boolean(snapshot.pending)} photoEnabled={false}/>}
+   {snapshot&&snapshot.profile.id===selected&&<><StaffProfileWorkspace key={selected} initialProfile={profile(snapshot)} mode={manager?'admin_direct':'staff_submission'} api={api} initialSubmissions={pending()} pendingReview={Boolean(snapshot.pending)} photoEnabled={false}/>{manager&&<StaffBadge key={selected+':badge'} id={selected} fetcher={fetcher}/>}</>}
  </section>;
 }
