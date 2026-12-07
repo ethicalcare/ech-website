@@ -141,6 +141,10 @@
     {
       "file": "migrations/20261204000100_fictional_badge.sql",
       "sha256": "609182a5f29f1d2ee2bcfb6839ec650314b03b732f643df3d5e496eb44e93488"
+    },
+    {
+      "file": "migrations/20261207000100_badge_manager_subjects.sql",
+      "sha256": "cde9fe91fa754e2796afbbcd0f9c9fa90b8da9b1aa1ec9c0401f9e7702b2afe1"
     }
   ]
 }

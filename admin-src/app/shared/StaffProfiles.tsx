@@ -2,6 +2,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {can,type Session} from './live-model';
 import {StaffBadge} from './StaffBadge';
+import {ManagerBadges} from './ManagerBadges';
 import {StaffProfileWorkspace,type CompleteProfile,type ProfileWorkspaceApi} from './StaffProfileWorkspace';
 type StaffOption={userId:string;displayName:string;active:boolean;operationalRole:string;applicationAdmin?:boolean;technicalAdmin?:boolean;delegatedUserAdmin?:boolean};
 type PendingResult={actor:string;loading:boolean;rows:StaffOption[];statuses:Map<string,boolean>;incomplete:boolean};
@@ -157,6 +158,7 @@ export function StaffProfiles({session,fetcher=fetch,onBackToToday}:{session:Ses
      <strong>{person.displayName}</strong>{pendingFor(person)&&<span>Pending review</span>}
    </button>)}
    {discoveryView&&!discoveryView.loading&&!discoveryView.incomplete&&people.length===0&&<p>No eligible staff profiles to display.</p>}
+  <ManagerBadges key={scope} fetcher={fetcher}/>
  </section>;
  return <section className="panel dashboard-card" aria-label={manager?'Selected staff profile':'My Staff Profile'}>
    {manager?<button type="button" onClick={()=>chooseMember('')}>Back to staff list</button>

@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {handleAdmin} from '../lib/admin/handler.js';
 const root=mkdtempSync(join(tmpdir(),'ech-badge-')),data=join(root,'db'),socket=root,port='56439';
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('PG')));env.LC_ALL='C';
 const bin=n=>'/opt/homebrew/opt/postgresql@18/bin/'+n;
@@ -41,7 +42,13 @@ try {
  assert.ok(withColumns.includes(checkMarker));
  sql(withColumns.replace(checkMarker,()=>`grant select(token) on public.ech_badge_demo_tokens to badge_hosted_group;\n${checkMarker}`),/Unexpected badge table or column privilege/);
  assert.equal(sql("select to_regclass('public.ech_badge_demo_tokens') is null;"),'t');
- sql(withColumns);
+ // Exercise injected column grants inside a rolled-back migration, then apply the
+ // byte-identical deployed baseline before the new forward migration.
+ sql(withColumns.replace('commit;',()=>`do $$ begin
+  if exists(select 1 from pg_catalog.pg_class c join pg_catalog.pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped cross join lateral pg_catalog.aclexplode(a.attacl) acl where c.oid in ('public.ech_badge_demo_tokens'::regclass,'public.ech_badge_demo_config'::regclass,'public.ech_badge_demo_receipts'::regclass) and acl.grantee<>c.relowner) then raise exception 'Column ACL cleanup failed'; end if;
+ end $$; rollback;`));
+ sql(migration);
+ sql(readFileSync('migrations/20261207000100_badge_manager_subjects.sql','utf8'));
  assert.equal(sql(`select count(*) from pg_catalog.pg_class c join pg_catalog.pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped cross join lateral pg_catalog.aclexplode(a.attacl) acl where c.oid in ('public.ech_badge_demo_tokens'::regclass,'public.ech_badge_demo_config'::regclass,'public.ech_badge_demo_receipts'::regclass) and acl.grantee<>c.relowner;`),'0');
  for(const role of ['anon','authenticated','service_role','badge_hosted_group']) for(const table of ['config','tokens','receipts','preparations']) {
   assert.equal(sql(`select has_table_privilege('${role}','public.ech_badge_demo_${table}','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or has_any_column_privilege('${role}','public.ech_badge_demo_${table}','SELECT,INSERT,UPDATE,REFERENCES');`),'f');
@@ -63,6 +70,77 @@ try {
  // A manager subject must not require a staff profile or create one.
  assert.equal(read(admin,delegated).version,0);
  assert.equal(sql(`select count(*) from public.ech_staff_profiles where staff_id='${delegated}';`),'0');
+ // Manager badge uses the ordinary RPC, no profile; unauthorized actors stay denied.
+ write(plain,delegated,'issue',false);
+ write(staff,delegated,'issue',false);
+ sql(`update public.ech_memberships set operational_role='manager' where user_id='${outside}';`);
+ write(delegated,outside,'issue',false);
+ sql(`update public.ech_memberships set operational_role='staff' where user_id='${outside}';`);
+ const managerFirst=JSON.parse(write(admin,delegated,'issue',true,0)).token;
+ assert.deepEqual(status(managerFirst),{status:'active'});
+ sql(`${as(delegated)} select public.ech_staff_profile_store_read('${delegated}');`,false);
+ assert.equal(sql(`select count(*) from public.ech_staff_profiles where staff_id='${delegated}';`),'0');
+ for(const [column,lost,restored] of [['active','false','true'],['operational_role','null',"'manager'"],['operational_role',"'staff'","'manager'"],['application_admin','true','false'],['technical_admin','true','false'],['delegated_user_admin','false','true']]) {
+  const version=read(admin,delegated).version;
+  const token=JSON.parse(write(admin,delegated,'issue',true,version)).token;
+  const pending=prepare(admin,delegated,'issue',version+1);
+  assert.deepEqual(status(token),{status:'active'});
+  sql(`update public.ech_memberships set ${column}=${lost} where user_id='${delegated}';`);
+  assert.deepEqual(status(token),{status:'invalid'});
+  sql(`update public.ech_memberships set ${column}=${restored} where user_id='${delegated}';`);
+  assert.deepEqual(status(token),{status:'invalid'});
+  assert.equal(JSON.parse(write(admin,delegated,'issue',true,version+1,pending)).outcome,'conflict');
+ }
+ const managed=JSON.parse(write(delegated,plain,'issue',true,0)).token;
+ assert.deepEqual(status(managed),{status:'active'});
+ sql(`update public.ech_memberships set application_admin=true where user_id='${plain}';`);
+ write(delegated,plain,'issue',false);
+ assert.deepEqual(status(managed),{status:'invalid'});
+ sql(`update public.ech_memberships set application_admin=false,technical_admin=true where user_id='${plain}';`);
+ write(admin,plain,'issue',false);
+ sql(`update public.ech_memberships set technical_admin=false where user_id='${plain}';`);
+ assert.deepEqual(status(managed),{status:'invalid'});
+ // A preparation without an existing badge cannot survive eligibility drift.
+ const fresh='99999999-9999-4999-8999-999999999999';
+ sql(`insert into public.ech_memberships values ('${fresh}','Fresh',true,'manager',false,false,true);`);
+ const stale=prepare(admin,fresh,'issue',0);
+ sql(`update public.ech_memberships set operational_role=null where user_id='${fresh}'; update public.ech_memberships set operational_role='manager' where user_id='${fresh}';`);
+ assert.equal(JSON.parse(write(admin,fresh,'issue',true,0,stale)).outcome,'conflict');
+ // Deleting and recreating a staff profile cannot resurrect an existing badge.
+ const transient='88888888-8888-4888-8888-888888888888';
+ sql(`insert into public.ech_memberships values ('${transient}','Transient',true,'staff',false,false,false); insert into public.ech_staff_profiles values ('${transient}',1,1,'{}');`);
+ const transientToken=JSON.parse(write(admin,transient,'issue',true,0)).token;
+ const transientOp=prepare(admin,transient,'issue',1);
+ sql(`delete from public.ech_staff_profiles where staff_id='${transient}'; ${as(admin)} select public.ech_staff_profile_store_write('${transient}',0,'initialized',null);`);
+ assert.deepEqual(status(transientToken),{status:'invalid'});
+ assert.equal(JSON.parse(write(admin,transient,'issue',true,1,transientOp)).outcome,'conflict');
+ // Exercise the actual app handler to the actual local RPC through a synthetic provider bridge.
+ const viaApp='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ sql(`insert into public.ech_memberships values ('${viaApp}','Application fixture',true,'manager',false,false,true);`);
+ const appEnv={ADMIN_ORIGIN:'https://admin.example.invalid',SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',SUPABASE_PUBLISHABLE_KEY:'fictional',ECH_FICTIONAL_BADGE_ENABLED:'true',ECH_FICTIONAL_BADGE_PUBLIC_ORIGIN:'https://ethicalcarehome.ca',ECH_FICTIONAL_BADGE_BINDING_SECRET:'a'.repeat(32)};
+ const provider=async(url,opts)=>{
+  if(url.endsWith('/auth/v1/user'))return Response.json({id:delegated,email:'synthetic@example.invalid'});
+  if(url.includes('/rest/v1/ech_memberships?'))return Response.json([{user_id:delegated,active:true,operational_role:'manager',application_admin:false,technical_admin:false,delegated_user_admin:true}]);
+  if(url.endsWith('/rest/v1/rpc/ech_session_active'))return Response.json(true);
+  if(url.endsWith('/rest/v1/rpc/ech_badge_demo_write')){
+   const b=JSON.parse(opts.body);assert.equal(b.p_subject,viaApp);assert.ok(['read','prepare-issue','issue'].includes(b.p_action));
+   const ver=b.p_version===null?'null':Number(b.p_version);assert.ok(ver==='null'||Number.isSafeInteger(ver));
+   assert.ok(b.p_operation===null||/^[0-9a-f-]{36}$/.test(b.p_operation));
+   const operation=b.p_operation===null?'null':`'${b.p_operation}'`;
+   return Response.json(JSON.parse(sql(`${as(delegated)} select public.ech_badge_demo_write('${viaApp}','${b.p_action}',${ver},${operation});`)));
+  }
+  throw Error('Unexpected synthetic provider path');
+ };
+ const appRequest=body=>new Request(appEnv.ADMIN_ORIGIN+'/api/admin/fictional-badge',{method:body?'POST':'GET',headers:{cookie:'__Host-ech-access=fictional',...(body?{'content-type':'application/json','origin':appEnv.ADMIN_ORIGIN}: {})},...(body?{body:JSON.stringify(body)}:{})});
+ const callApp=body=>handleAdmin('fictional-badge',appRequest(body),appEnv,provider);
+ const boot=await callApp();assert.equal(boot.status,200);const binding=(await boot.json()).actorBinding;
+ const appRead=await callApp({subject:viaApp,action:'read',version:null,operationId:null,binding});assert.equal(appRead.status,200);assert.equal((await appRead.json()).version,0);
+ const prepResponse=await callApp({subject:viaApp,action:'prepare-issue',version:0,operationId:null,binding});assert.equal(prepResponse.status,200);const appOp=await prepResponse.json();
+ const issueResponse=await callApp(appOp);assert.equal(issueResponse.status,200);const appIssued=await issueResponse.json();assert.equal(appIssued.outcome,'applied');assert.deepEqual(status(appIssued.token),{status:'active'});
+ const replay=await callApp(appOp);assert.equal(replay.status,200);assert.deepEqual(await replay.json(),appIssued);
+ sql(`update public.ech_memberships set operational_role=null where user_id='${viaApp}'; update public.ech_memberships set operational_role='manager' where user_id='${viaApp}';`);
+ assert.deepEqual(status(appIssued.token),{status:'invalid'});const superseded=await callApp(appOp);assert.equal(superseded.status,200);assert.equal((await superseded.json()).outcome,'superseded');
+ console.log('PASS manager subject issue, actor boundaries, no profile, permanent invalidation, stale preparations and app handler to local RPC (synthetic provider)');
  sql(`${as(admin)} set fixture.session_active='off'; select public.ech_badge_demo_write('${staff}','issue',0,'${randomUUID()}');`,false);
  const first=JSON.parse(write(delegated,staff)).token;assert.match(first,/^[0-9a-f]{64}$/);assert.deepEqual(status(first),{status:'active'});
  // The live membership role is nullable: loss and restoration must not revive a token.
