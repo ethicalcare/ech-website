@@ -28,6 +28,13 @@ export function SharedScheduleCommands({visit,active,role,staff,client,actor,fet
   const [offerMessage,setOfferMessage]=useState('');
   const offerUncertain=useRef(false),offerOwner=useRef(false),offerGeneration=useRef(0);
   useLayoutEffect(()=>{offerGeneration.current+=1;},[active,actor,role,visit.id]);
+  const offerReload=useRef<AbortController|null>(null);
+  const offerReloadGeneration=useRef(0);
+  useLayoutEffect(()=>{
+    offerReloadGeneration.current+=1;
+    if(offerReload.current){offerReload.current.abort();offerReload.current=null;setOfferBusy(false);}
+    return ()=>{offerReloadGeneration.current+=1;offerReload.current?.abort();};
+  },[active,actor,role,visit.id,visit.revision,client,fetcher]);
   const offerClient=useRef<ReturnType<typeof createScheduleOfferClient>|null>(null);
   offerClient.current=actor&&fetcher?createScheduleOfferClient(fetcher,actor,role,client):null;
   const [dirty,setDirty]=useState(false);
@@ -51,7 +58,7 @@ export function SharedScheduleCommands({visit,active,role,staff,client,actor,fet
     return ()=>request.abort();
   },[active,actor,fetcher,client,role,visit.id,visit.revision,retry]);
   async function executeOffer(command:OfferEnvelope){
-    if(!active||offerOwner.current||!offerClient.current)return;
+    if(!active||offerOwner.current||offerReload.current||!offerClient.current)return;
     offerOwner.current=true;setOfferBusy(true);setOfferMessage('Checking the offer receipt and current visit…');
     const previouslyUncertain=offerUncertain.current;offerUncertain.current=true;
     const request=new AbortController(),generationAtStart=offerGeneration.current;
@@ -72,7 +79,7 @@ export function SharedScheduleCommands({visit,active,role,staff,client,actor,fet
     }finally{offerOwner.current=false;setOfferBusy(false);}
   }
   function submitOffer(type:OfferCommand['type']){
-    if(!active||offerOwner.current||pending||offerPending||!access?.enabled||!offerState||offerState.revision!==visit.revision)return;
+    if(!active||offerOwner.current||offerReload.current||pending||offerPending||!access?.enabled||!offerState||offerState.revision!==visit.revision)return;
     if(type==='offer'?(role==='staff'||visit.status!=='Open'&&offerState.offer?.status!=='pending')
       :offerState.offer?.status!=='pending'||visit.status!=='Assigned'||(['expire_offer','withdraw_offer','cancel_offer'].includes(type) ? role==='staff'||(type==='expire_offer'&&Date.parse(offerState.offer.deadline)>Date.now())
         :role!=='staff'||Date.parse(offerState.offer.deadline)<=Date.now()))return;
@@ -88,14 +95,18 @@ export function SharedScheduleCommands({visit,active,role,staff,client,actor,fet
     offerUncertain.current=false;leaveChange.current({dirty:true,pending:true,retained:true});setOfferPending(request);void executeOffer(request);
   }
   async function reloadOffer(){
-    if(offerOwner.current||offerUncertain.current||offerPending&&!offerRejected||!access)return;
+    if(!active||offerOwner.current||offerReload.current||offerUncertain.current||offerPending&&!offerRejected||!access||!offerClient.current)return;
+    const request=new AbortController(),generationAtStart=offerReloadGeneration.current,readClient=offerClient.current;
+    offerReload.current=request;
+    const current=()=>!request.signal.aborted&&generationAtStart===offerReloadGeneration.current;
     setOfferBusy(true);
-    try{const request=new AbortController(),next=await client.reload(visit,request.signal,access.membershipRevision);
-      const current=await offerClient.current!.read(next,request.signal);setOfferState(current);setOfferPending(null);setOfferRejected(false);
+    try{const next=await client.reload(visit,request.signal,access.membershipRevision);
+      if(!current())return;
+      const snapshot=await readClient.read(next,request.signal);if(!current())return;setOfferState(snapshot);setOfferPending(null);setOfferRejected(false);
       confirmed.current(next);setOfferMessage('Current visit and offer reloaded. Your draft is retained.');
-    }catch(failure){setOfferMessage('Offer reload failed. Your exact request is retained.');
+    }catch(failure){if(!current())return;setOfferMessage('Offer reload failed. Your exact request is retained.');
       if(failure instanceof SharedError&&['unauthenticated','scope_changed','forbidden'].includes(failure.code))scopeFailure.current(failure.code);
-    }finally{setOfferBusy(false);}
+    }finally{if(offerReload.current===request){offerReload.current=null;if(current())setOfferBusy(false);}}
   }
   // Follow a changed assignment only when the worker selection was unedited.
   // Preserve separately edited assignment choices and all action reasons.
