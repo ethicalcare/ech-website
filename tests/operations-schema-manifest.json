@@ -144,7 +144,7 @@
     },
     {
       "file": "migrations/20261207000100_badge_manager_subjects.sql",
-      "sha256": "cde9fe91fa754e2796afbbcd0f9c9fa90b8da9b1aa1ec9c0401f9e7702b2afe1"
+      "sha256": "34f3ddee04055fae020a5c551361c0ac4d7f5ab4b2a224c92e26d8364dccc439"
     }
   ]
 }

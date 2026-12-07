@@ -1,11 +1,18 @@
 -- Forward-only: no profile is created for manager badge subjects.
 begin;
 alter table public.ech_badge_demo_tokens drop constraint ech_badge_demo_tokens_subject_id_fkey;
+-- Preserve the entire preparation/receipt history and its issuance cap while
+-- retiring all unresolved operations from the previously deployed algorithm.
+alter table public.ech_badge_demo_preparations add column invalidated boolean not null default false;
+update public.ech_badge_demo_preparations p set invalidated=true
+ where not exists(select 1 from public.ech_badge_demo_receipts r where r.operation_id=p.operation_id);
+create index ech_badge_demo_preparations_live_subject_idx on public.ech_badge_demo_preparations(subject_id) where not invalidated;
 -- Removing the profile FK must not allow a deleted/recreated staff profile to
 -- revive an old credential or an operation prepared before the deletion.
 create function public.ech_badge_demo_profile_invalidate() returns trigger language plpgsql security definer set search_path='' as $$
 begin
  if tg_op='DELETE' or new.staff_id is distinct from old.staff_id then
+  update public.ech_badge_demo_preparations set invalidated=true where subject_id=old.staff_id and not invalidated;
   update public.ech_badge_demo_tokens set active=false,version=version+1 where subject_id=old.staff_id;
   if not found and exists(select 1 from public.ech_badge_demo_preparations where subject_id=old.staff_id) then
    insert into public.ech_badge_demo_tokens(subject_id,token,active,version)
@@ -32,6 +39,7 @@ create trigger ech_badge_demo_profile_delete before delete or update of staff_id
 create or replace function public.ech_badge_demo_membership_invalidate() returns trigger language plpgsql security definer set search_path='' as $$
 begin
  if tg_op='DELETE' then
+   update public.ech_badge_demo_preparations set invalidated=true where subject_id=old.user_id and not invalidated;
    update public.ech_badge_demo_tokens set active=false,version=version+1 where subject_id=old.user_id;
    if not found and exists(select 1 from public.ech_badge_demo_preparations where subject_id=old.user_id) then
    insert into public.ech_badge_demo_tokens(subject_id,token,active,version)
@@ -47,6 +55,7 @@ begin
     or new.application_admin is distinct from old.application_admin
     or new.technical_admin is distinct from old.technical_admin
     or new.delegated_user_admin is distinct from old.delegated_user_admin then
+   update public.ech_badge_demo_preparations set invalidated=true where subject_id=old.user_id and not invalidated;
    update public.ech_badge_demo_tokens set active=false,version=version+1 where subject_id=old.user_id;
    if not found and exists(select 1 from public.ech_badge_demo_preparations where subject_id=old.user_id) then
    insert into public.ech_badge_demo_tokens(subject_id,token,active,version)
@@ -90,15 +99,18 @@ begin
   v:=coalesce(badge.version,0);
   if p_action='read' then return jsonb_build_object('version',v,'active',coalesce(badge.active,false)); end if;
   if p_action in ('prepare-issue','prepare-revoke') then
+    -- A reservation is bound to the serialized current version, never a future one.
+    if p_version<>v then raise sqlstate 'PT409'; end if;
     -- The issuance-only capacity check above never applies to revocation.
     new_operation:=gen_random_uuid();
-    insert into public.ech_badge_demo_preparations values(new_operation,auth.uid(),p_subject,substring(p_action from 9),p_version);
+    insert into public.ech_badge_demo_preparations(operation_id,actor_id,subject_id,action,expected_version) values(new_operation,auth.uid(),p_subject,substring(p_action from 9),p_version);
     return jsonb_build_object('operationId',new_operation);
   end if;
   -- Serialize equal operation IDs even across different subjects.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_operation::text,0));
   select * into preparation from public.ech_badge_demo_preparations where operation_id=p_operation;
   if not found or preparation.actor_id is distinct from auth.uid() or preparation.subject_id is distinct from p_subject or preparation.action is distinct from p_action or preparation.expected_version is distinct from p_version then raise sqlstate 'PT409'; end if;
+  if preparation.invalidated then return jsonb_build_object('outcome','superseded','version',v); end if;
   select * into receipt from public.ech_badge_demo_receipts where operation_id=p_operation;
   if found then
     if receipt.actor_id<>auth.uid() or receipt.subject_id<>p_subject or receipt.action<>p_action or receipt.expected_version<>p_version then raise sqlstate 'PT409'; end if;

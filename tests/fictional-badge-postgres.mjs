@@ -48,6 +48,16 @@ try {
   if exists(select 1 from pg_catalog.pg_class c join pg_catalog.pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped cross join lateral pg_catalog.aclexplode(a.attacl) acl where c.oid in ('public.ech_badge_demo_tokens'::regclass,'public.ech_badge_demo_config'::regclass,'public.ech_badge_demo_receipts'::regclass) and acl.grantee<>c.relowner) then raise exception 'Column ACL cleanup failed'; end if;
  end $$; rollback;`));
  sql(migration);
+ // Preserve a genuinely committed pre-upgrade staff receipt and token for replay.
+ sql('update public.ech_badge_demo_config set enabled=true;');
+ const legacyOp=JSON.parse(sql(`${as(admin)} select public.ech_badge_demo_write('${outside}','prepare-issue',0,null);`)).operationId;
+ const legacyResult=JSON.parse(sql(`${as(admin)} select public.ech_badge_demo_write('${outside}','issue',0,'${legacyOp}');`));
+ sql('update public.ech_badge_demo_config set enabled=false;');
+ // Model an arbitrary future-version preparation persisted before this migration.
+ const historical='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',historicalOp='cccccccc-cccc-4ccc-8ccc-cccccccccccc',historicalReceipt='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ sql(`insert into public.ech_memberships values ('${historical}','Historical',true,'manager',false,false,true);
+ insert into public.ech_badge_demo_preparations values ('${historicalOp}','${admin}','${historical}','issue',2),('${historicalReceipt}','${admin}','${historical}','revoke',91);
+ insert into public.ech_badge_demo_receipts values ('${historicalReceipt}','${admin}','${historical}','revoke',91,92);`);
  sql(readFileSync('migrations/20261207000100_badge_manager_subjects.sql','utf8'));
  assert.equal(sql(`select count(*) from pg_catalog.pg_class c join pg_catalog.pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped cross join lateral pg_catalog.aclexplode(a.attacl) acl where c.oid in ('public.ech_badge_demo_tokens'::regclass,'public.ech_badge_demo_config'::regclass,'public.ech_badge_demo_receipts'::regclass) and acl.grantee<>c.relowner;`),'0');
  for(const role of ['anon','authenticated','service_role','badge_hosted_group']) for(const table of ['config','tokens','receipts','preparations']) {
@@ -65,6 +75,29 @@ try {
  assert.equal(sql('select enabled from public.ech_badge_demo_config where singleton;'),'f');
  write(admin,staff,'issue',false);assert.deepEqual(status('0'.repeat(64)),{status:'invalid'});
  sql('update public.ech_badge_demo_config set enabled=true;');
+ assert.deepEqual(JSON.parse(write(admin,outside,'issue',true,0,legacyOp)),legacyResult);
+ assert.deepEqual(status(legacyResult.token),{status:'active'});
+ // A direct caller cannot reserve a version that has not occurred.
+ for(const action of ['issue','revoke']) for(const version of [1,2,9007199254740991])
+  sql(`\\set VERBOSITY verbose\n${as(admin)} select public.ech_badge_demo_write('${delegated}','prepare-${action}',${version},null);`,/PT409/);
+ // Pre-upgrade future reservations are already retired immediately after migration.
+ assert.deepEqual(JSON.parse(write(admin,historical,'issue',true,2,historicalOp)),{outcome:'superseded',version:0});
+ // They must stay invalid even if version catches up.
+ sql(`update public.ech_memberships set operational_role=null where user_id='${historical}'; update public.ech_memberships set operational_role='manager' where user_id='${historical}';`);
+ assert.equal(read(admin,historical).version,2);
+ assert.equal(JSON.parse(write(admin,historical,'issue',true,2,historicalOp)).outcome,'superseded');
+ assert.equal(sql(`select count(*) from public.ech_badge_demo_preparations where operation_id in ('${historicalOp}','${historicalReceipt}');`),'2');
+ assert.equal(sql(`select count(*) from public.ech_badge_demo_receipts where operation_id='${historicalReceipt}' and expected_version=91 and result_version=92;`),'1');
+ // A privileged legacy/corrupt future row cannot become valid after a later transition either.
+ const forgedSubject='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',forgedOp='ffffffff-ffff-4fff-8fff-ffffffffffff';
+ sql(`insert into public.ech_memberships values ('${forgedSubject}','Forged fixture',true,'manager',false,false,true);
+ insert into public.ech_badge_demo_preparations(operation_id,actor_id,subject_id,action,expected_version) values ('${forgedOp}','${admin}','${forgedSubject}','issue',2);
+ update public.ech_memberships set operational_role=null where user_id='${forgedSubject}'; update public.ech_memberships set operational_role='manager' where user_id='${forgedSubject}';`);
+ assert.equal(read(admin,forgedSubject).version,2);
+ assert.equal(JSON.parse(write(admin,forgedSubject,'issue',true,2,forgedOp)).outcome,'superseded');
+ assert.equal(sql(`select count(*) from public.ech_badge_demo_preparations where operation_id='${forgedOp}' and invalidated;`),'1');
+ assert.equal(sql(`select count(*) from public.ech_badge_demo_receipts where operation_id in ('${historicalOp}','${forgedOp}');`),'0');
+ assert.equal(sql(`select count(*) from public.ech_badge_demo_tokens where subject_id in ('${historical}','${forgedSubject}') and active;`),'0');
  sql(`\\set VERBOSITY verbose\nbegin isolation level repeatable read; ${as(admin)} select public.ech_badge_demo_write('${staff}','prepare-issue',0,null);`,/PT503/);
  write(staff,staff,'issue',false);write(plain,staff,'issue',false);write(delegated,outside,'issue',false);write(admin,missing,'issue',false);
  // A manager subject must not require a staff profile or create one.
@@ -89,7 +122,7 @@ try {
   assert.deepEqual(status(token),{status:'invalid'});
   sql(`update public.ech_memberships set ${column}=${restored} where user_id='${delegated}';`);
   assert.deepEqual(status(token),{status:'invalid'});
-  assert.equal(JSON.parse(write(admin,delegated,'issue',true,version+1,pending)).outcome,'conflict');
+  assert.equal(JSON.parse(write(admin,delegated,'issue',true,version+1,pending)).outcome,'superseded');
  }
  const managed=JSON.parse(write(delegated,plain,'issue',true,0)).token;
  assert.deepEqual(status(managed),{status:'active'});
@@ -105,7 +138,7 @@ try {
  sql(`insert into public.ech_memberships values ('${fresh}','Fresh',true,'manager',false,false,true);`);
  const stale=prepare(admin,fresh,'issue',0);
  sql(`update public.ech_memberships set operational_role=null where user_id='${fresh}'; update public.ech_memberships set operational_role='manager' where user_id='${fresh}';`);
- assert.equal(JSON.parse(write(admin,fresh,'issue',true,0,stale)).outcome,'conflict');
+ assert.equal(JSON.parse(write(admin,fresh,'issue',true,0,stale)).outcome,'superseded');
  // Deleting and recreating a staff profile cannot resurrect an existing badge.
  const transient='88888888-8888-4888-8888-888888888888';
  sql(`insert into public.ech_memberships values ('${transient}','Transient',true,'staff',false,false,false); insert into public.ech_staff_profiles values ('${transient}',1,1,'{}');`);
@@ -113,7 +146,7 @@ try {
  const transientOp=prepare(admin,transient,'issue',1);
  sql(`delete from public.ech_staff_profiles where staff_id='${transient}'; ${as(admin)} select public.ech_staff_profile_store_write('${transient}',0,'initialized',null);`);
  assert.deepEqual(status(transientToken),{status:'invalid'});
- assert.equal(JSON.parse(write(admin,transient,'issue',true,1,transientOp)).outcome,'conflict');
+ assert.equal(JSON.parse(write(admin,transient,'issue',true,1,transientOp)).outcome,'superseded');
  // Exercise the actual app handler to the actual local RPC through a synthetic provider bridge.
  const viaApp='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
  sql(`insert into public.ech_memberships values ('${viaApp}','Application fixture',true,'manager',false,false,true);`);
@@ -140,6 +173,27 @@ try {
  const replay=await callApp(appOp);assert.equal(replay.status,200);assert.deepEqual(await replay.json(),appIssued);
  sql(`update public.ech_memberships set operational_role=null where user_id='${viaApp}'; update public.ech_memberships set operational_role='manager' where user_id='${viaApp}';`);
  assert.deepEqual(status(appIssued.token),{status:'invalid'});const superseded=await callApp(appOp);assert.equal(superseded.status,200);assert.equal((await superseded.json()).outcome,'superseded');
+ // Hold real independent transactions on both sides of the membership lock.
+ const lockSubject='abababab-abab-4bab-8bab-abababababab';
+ sql(`insert into public.ech_memberships values ('${lockSubject}','Lock fixture',true,'manager',false,false,true);`);
+ const openTx=statement=>new Promise((resolve,reject)=>{
+  const p=spawn(bin('psql'),['-XqAt','-h',socket,'-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env});let output='',error='';
+  p.stderr.on('data',d=>error+=d);p.on('error',reject);p.on('close',code=>{if(code)reject(Error(error));});
+  p.stdout.on('data',d=>{output+=d;if(output.includes('\n'))resolve({p,line:output.trim()});});
+  p.stdin.write(`begin; ${statement}\n`);
+ });
+ const finishTx=({p})=>new Promise((resolve,reject)=>{p.on('close',code=>code?reject(Error('transaction failed')):resolve());p.stdin.end('commit;\n');});
+ const heldPrepare=await openTx(`${as(admin)} select public.ech_badge_demo_write('${lockSubject}','prepare-issue',0,null);`);
+ const lockedOp=JSON.parse(heldPrepare.line).operationId;
+ sql(`set lock_timeout='150ms'; update public.ech_memberships set active=false where user_id='${lockSubject}';`,/lock timeout/);
+ await finishTx(heldPrepare);
+ sql(`update public.ech_memberships set active=false where user_id='${lockSubject}'; update public.ech_memberships set active=true where user_id='${lockSubject}';`);
+ assert.equal(JSON.parse(write(admin,lockSubject,'issue',true,0,lockedOp)).outcome,'superseded');
+ const heldUpdate=await openTx(`update public.ech_memberships set active=false where user_id='${lockSubject}'; select 'locked';`);
+ sql(`set lock_timeout='150ms'; ${as(admin)} select public.ech_badge_demo_write('${lockSubject}','prepare-issue',2,null);`,/lock timeout/);
+ await finishTx(heldUpdate);
+ sql(`update public.ech_memberships set active=true where user_id='${lockSubject}';`);
+ console.log('PASS independent transaction lock interleavings');
  console.log('PASS manager subject issue, actor boundaries, no profile, permanent invalidation, stale preparations and app handler to local RPC (synthetic provider)');
  sql(`${as(admin)} set fixture.session_active='off'; select public.ech_badge_demo_write('${staff}','issue',0,'${randomUUID()}');`,false);
  const first=JSON.parse(write(delegated,staff)).token;assert.match(first,/^[0-9a-f]{64}$/);assert.deepEqual(status(first),{status:'active'});
@@ -177,10 +231,10 @@ try {
  }
  assert.deepEqual(status(second),{status:'active'});
  sql(`update public.ech_memberships set active=false where user_id='${staff}';`);assert.deepEqual(status(second),{status:'invalid'});write(admin,staff,'issue',false);
- sql(`update public.ech_memberships set active=true where user_id='${staff}';`);assert.deepEqual(status(second),{status:'invalid'});write(delegated,staff,'revoke',true,3);assert.deepEqual(status(second),{status:'invalid'});
- const third=JSON.parse(write(admin,staff,'issue',true,4)).token;
+ sql(`update public.ech_memberships set active=true where user_id='${staff}';`);assert.deepEqual(status(second),{status:'invalid'});write(delegated,staff,'revoke',true,read(admin,staff).version);assert.deepEqual(status(second),{status:'invalid'});
+ const third=JSON.parse(write(admin,staff,'issue',true,read(admin,staff).version)).token;
  // A committed write whose response is lost returns the same receipt and token on retry.
- const v=read(admin,staff).version,op=prepare(admin,staff,'issue',v);
+ const v=read(admin,staff).version,op=prepare(admin,staff,'issue',v), staleRevoke=prepare(admin,staff,'revoke',v);
  // A different authorized actor cannot claim an uncommitted preparation, nor alter its fields.
  write(delegated,staff,'issue',false,v,op);
  write(admin,staff,'revoke',false,v,op);
@@ -189,23 +243,25 @@ try {
  write(admin,staff,'issue',false,v,randomUUID());
  const lost=JSON.parse(write(admin,staff,'issue',true,v,op));
  assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,v,op)),lost);
- assert.deepEqual(JSON.parse(write(admin,staff,'revoke',true,v)),{outcome:'conflict',version:v+1});
+ assert.deepEqual(JSON.parse(write(admin,staff,'revoke',true,v,staleRevoke)),{outcome:'conflict',version:v+1});
+ const staleIssue=prepare(admin,staff,'issue',v+1);
  const revoke=JSON.parse(write(admin,staff,'revoke',true,v+1));assert.equal(revoke.outcome,'applied');
  assert.deepEqual(status(lost.token),{status:'invalid'});
  sql('update public.ech_badge_demo_config set enabled=false; update public.ech_badge_demo_config set enabled=true;');
  assert.deepEqual(status(lost.token),{status:'invalid'});
  assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,v,op)),{outcome:'superseded',version:v+2});
- assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,v+1)),{outcome:'conflict',version:v+2});
+ assert.deepEqual(JSON.parse(write(admin,staff,'issue',true,v+1,staleIssue)),{outcome:'conflict',version:v+2});
  write(admin,staff,'revoke',false,v,op);
  assert.equal(status(lost.token).status,'invalid');
  // Concurrent transactions contend on the same profile; exactly one CAS succeeds.
- const concurrent=(action)=>{const prepared=prepare(admin,staff,action,v+2);return new Promise((resolve,reject)=>{const p=spawn(bin('psql'),['-XqAt','-h',socket,'-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env});let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.on('error',reject);p.on('close',code=>code?reject(Error(err)):resolve(JSON.parse(out.trim())));p.stdin.end(`${as(admin)} select public.ech_badge_demo_write('${staff}','${action}',${v+2},'${prepared}');`);});};
- const raced=await Promise.all([concurrent('issue'),concurrent('revoke')]);
+ const raceIssue=prepare(admin,staff,'issue',v+2),raceRevoke=prepare(admin,staff,'revoke',v+2);
+ const concurrent=(action,prepared)=>{return new Promise((resolve,reject)=>{const p=spawn(bin('psql'),['-XqAt','-h',socket,'-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env});let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.on('error',reject);p.on('close',code=>code?reject(Error(err)):resolve(JSON.parse(out.trim())));p.stdin.end(`${as(admin)} select public.ech_badge_demo_write('${staff}','${action}',${v+2},'${prepared}');`);});};
+ const raced=await Promise.all([concurrent('issue',raceIssue),concurrent('revoke',raceRevoke)]);
  assert.deepEqual(raced.map(x=>x.outcome).sort(),['applied','conflict']);
  const activeToken=JSON.parse(write(admin,staff,'issue',true,v+3)).token;
  sql(`update public.ech_memberships set operational_role='manager' where user_id='${staff}'; update public.ech_memberships set operational_role='staff' where user_id='${staff}';`);
  assert.equal(status(activeToken).status,'invalid');
- const deleteToken=JSON.parse(write(admin,staff,'issue',true,v+5)).token;
+ const deleteToken=JSON.parse(write(admin,staff,'issue',true,read(admin,staff).version)).token;
  sql(`delete from public.ech_memberships where user_id='${staff}'; insert into public.ech_memberships values ('${staff}','Staff',true,'staff',false,false,false);`);
  assert.equal(status(deleteToken).status,'invalid');
  // A preparation survives a temporary gate cycle but cannot execute while off.
@@ -219,9 +275,10 @@ try {
  const boundaryVersion=read(admin,staff).version;
  const inFlight=prepare(admin,staff,'issue',boundaryVersion);
  const beforeCount=Number(sql("select count(*) from public.ech_badge_demo_preparations where action='issue';"));
- sql(`insert into public.ech_badge_demo_preparations select gen_random_uuid(),'${admin}','${staff}','issue',0 from generate_series(1,${9999-beforeCount});`);
- const racePrepare=target=>new Promise((resolve,reject)=>{const p=spawn(bin('psql'),['-XqAt','-h',socket,'-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env});let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.on('error',reject);p.on('close',code=>resolve({code,out,err}));p.stdin.end(`\\set VERBOSITY verbose\n${as(admin)} select public.ech_badge_demo_write('${target}','prepare-issue',0,null);`);});
- const boundary=await Promise.all([racePrepare(staff),racePrepare(outside)]);
+ sql(`insert into public.ech_badge_demo_preparations(operation_id,actor_id,subject_id,action,expected_version) select gen_random_uuid(),'${admin}','${staff}','issue',0 from generate_series(1,${9999-beforeCount});`);
+ const outsideVersion=read(admin,outside).version;
+ const racePrepare=(target,version)=>new Promise((resolve,reject)=>{const p=spawn(bin('psql'),['-XqAt','-h',socket,'-p',port,'-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env});let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.on('error',reject);p.on('close',code=>resolve({code,out,err}));p.stdin.end(`\\set VERBOSITY verbose\n${as(admin)} select public.ech_badge_demo_write('${target}','prepare-issue',${version},null);`);});
+ const boundary=await Promise.all([racePrepare(staff,boundaryVersion),racePrepare(outside,outsideVersion)]);
  assert.deepEqual(boundary.map(x=>x.code).sort(),[0,3]);
  assert.match(boundary.find(x=>x.code!==0).err,/PT503/);
  assert.equal(sql("select count(*) from public.ech_badge_demo_preparations where action='issue';"),'10000');
