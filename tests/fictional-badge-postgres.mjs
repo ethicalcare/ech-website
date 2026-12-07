@@ -60,6 +60,9 @@ try {
  sql('update public.ech_badge_demo_config set enabled=true;');
  sql(`\\set VERBOSITY verbose\nbegin isolation level repeatable read; ${as(admin)} select public.ech_badge_demo_write('${staff}','prepare-issue',0,null);`,/PT503/);
  write(staff,staff,'issue',false);write(plain,staff,'issue',false);write(delegated,outside,'issue',false);write(admin,missing,'issue',false);
+ // A manager subject must not require a staff profile or create one.
+ assert.equal(read(admin,delegated).version,0);
+ assert.equal(sql(`select count(*) from public.ech_staff_profiles where staff_id='${delegated}';`),'0');
  sql(`${as(admin)} set fixture.session_active='off'; select public.ech_badge_demo_write('${staff}','issue',0,'${randomUUID()}');`,false);
  const first=JSON.parse(write(delegated,staff)).token;assert.match(first,/^[0-9a-f]{64}$/);assert.deepEqual(status(first),{status:'active'});
  // The live membership role is nullable: loss and restoration must not revive a token.
