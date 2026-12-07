@@ -30,7 +30,7 @@ begin
    return old;
  end if;
  if old.active and old.operational_role='staff' and not old.application_admin and not old.technical_admin and not old.delegated_user_admin
-    and (new.user_id is distinct from old.user_id or not (new.active and new.operational_role='staff' and not new.application_admin and not new.technical_admin and not new.delegated_user_admin)) then
+    and (new.user_id is distinct from old.user_id or (new.active and new.operational_role='staff' and not new.application_admin and not new.technical_admin and not new.delegated_user_admin) is not true) then
    update public.ech_badge_demo_tokens set active=false,version=version+1 where subject_id=old.user_id;
  end if;
  return new;

@@ -62,6 +62,18 @@ try {
  write(staff,staff,'issue',false);write(plain,staff,'issue',false);write(delegated,outside,'issue',false);write(admin,missing,'issue',false);
  sql(`${as(admin)} set fixture.session_active='off'; select public.ech_badge_demo_write('${staff}','issue',0,'${randomUUID()}');`,false);
  const first=JSON.parse(write(delegated,staff)).token;assert.match(first,/^[0-9a-f]{64}$/);assert.deepEqual(status(first),{status:'active'});
+ // The live membership role is nullable: loss and restoration must not revive a token.
+ for (const [column,lost,restored] of [['operational_role','null',"'staff'"],['operational_role',"'manager'","'staff'"],['active','false','true'],['application_admin','true','false'],['technical_admin','true','false'],['delegated_user_admin','true','false']]) {
+  const version=read(admin,outside).version;
+  const token=JSON.parse(write(admin,outside,'issue',true,version)).token;
+  assert.deepEqual(status(token),{status:'active'});
+  sql(`update public.ech_memberships set ${column}=${lost} where user_id='${outside}';`);
+  assert.equal(sql(`select ${column} is not distinct from ${lost} from public.ech_memberships where user_id='${outside}';`),'t');
+  assert.deepEqual(status(token),{status:'invalid'});
+  sql(`update public.ech_memberships set ${column}=${restored} where user_id='${outside}';`);
+  assert.deepEqual(status(token),{status:'invalid'},`${column} restoration revived a revoked token`);
+ }
+ console.log('PASS eligibility loss and restoration permanently invalidate tokens');
  if(process.env.ECH_TEST_QR==='1') {
   const link='https://example.invalid/fictional-badge/#'+first;
   const qr=spawnSync('/usr/bin/swift',['tests/fictional-badge-qr.swift',link],{encoding:'utf8',env,timeout:120000});
