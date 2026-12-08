@@ -11,8 +11,11 @@ export async function verifyFictionalBadge(request,env,fetcher=fetch){
   const response=await fetcher(config.base+'/rest/v1/rpc/ech_badge_demo_status',{method:'POST',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(10000),headers:{apikey:config.key,Authorization:'Bearer '+config.key,'Content-Type':'application/json'},body:JSON.stringify({p_token:body.token})});
   if(!response.ok||response.status>=300)return reply(503,{status:'unavailable'});
   const data=await response.json();
-  if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).length!==1||!['active','invalid'].includes(data.status))return reply(503,{status:'unavailable'});
-  return reply(200,{status:data.status});
+  if(!data||typeof data!=='object'||Array.isArray(data))return reply(503,{status:'unavailable'});
+  const keys=Object.keys(data);
+  if(keys.length===1&&['active','invalid'].includes(data.status))return reply(200,{status:data.status}); // rolling upgrade
+  if(keys.length===2&&data.status==='active'&&typeof data.name==='string'&&data.name.trim().length>0&&data.name.length<=160&&!/[\x00-\x1f\x7f@]/.test(data.name))return reply(200,{status:'active',name:data.name});
+  return reply(503,{status:'unavailable'});
  }catch{return reply(503,{status:'unavailable'});}
 }
 export const onRequest=({request,env})=>verifyFictionalBadge(request,env);

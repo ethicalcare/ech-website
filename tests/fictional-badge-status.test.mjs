@@ -9,7 +9,7 @@ test('fictional status is default-off, no-store and fail-closed',async()=>{
  let r=await verifyFictionalBadge(req(),{},provider);assert.equal(r.status,404);assert.equal(calls,0);assert.equal(r.headers.get('cache-control'),'no-store');
  r=await verifyFictionalBadge(req(),env,provider);assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'active'});assert.equal(r.headers.get('cache-control'),'no-store');
  r=await verifyFictionalBadge(req('bad'),env,provider);assert.equal(r.status,400);assert.equal(calls,1);
- for(const fake of [async()=>{throw Error('offline');},async()=>Response.json({status:'active',name:'secret'}),async()=>new Response('',{status:500})]){
+ for(const fake of [async()=>{throw Error('offline');},async()=>Response.json({status:'active',name:'secret',email:'private'}),async()=>new Response('',{status:500})]){
   r=await verifyFictionalBadge(req(),env,fake);assert.equal(r.status,503);assert.deepEqual(await r.json(),{status:'unavailable'});assert.equal(r.headers.get('cache-control'),'no-store');
  }
 });
