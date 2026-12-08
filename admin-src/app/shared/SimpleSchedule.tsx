@@ -1,4 +1,5 @@
-import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
+import {useCallback,useEffect,useRef,useState,useSyncExternalStore,type FormEvent} from 'react';
+import {createSimpleScheduleCustody,simpleWorkKey,type SimpleCustody,type SimpleForm,type SimpleMutation} from './simple-schedule-custody';
 import {readJson,requestOptions} from './session';
 import {reportLocalTime,reportUtcTime} from './visit-time';
 import {scheduleDay,scheduleLabel} from './schedule-window';
@@ -6,13 +7,17 @@ import {addCalendarDays,calendarDays,calendarWeekday,calendarWeekdays,focusedCal
 
 type Worker={id:string;name:string};
 type Item={id:string;workerId:string;client:string;service:string;start:string;end:string;revision:number};
-type Mutation={action:'create'|'edit'|'cancel';operationId:string;id:string;revision:number;workerId?:string;client?:string;service?:string;start?:string;end?:string};
-type Form={id:string|null;revision:number;workerId:string;client:string;service:string;start:string;end:string};
+type Mutation=SimpleMutation;
+type Form=SimpleForm;
 const blank=():Form=>({id:null,revision:0,workerId:'',client:'',service:'',start:'',end:''});
-export function SimpleSchedule({actor,role,fetcher,active,onHold}:{actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;onHold:(held:boolean)=>void}){
+export function SimpleSchedule({actor,role,fetcher,active,onHold,custody,allowRecovery=true,canDispatch}:{actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;onHold:(held:boolean)=>void;custody?:SimpleCustody;allowRecovery?:boolean;canDispatch?:(actor:string,role:'owner'|'manager'|'staff')=>boolean}){
+ const [localCustody]=useState(createSimpleScheduleCustody);const owner=custody??localCustody;const key=simpleWorkKey(actor,role);
+ const work=useSyncExternalStore(owner.subscribe,()=>owner.get(key),()=>owner.get(key));const {form,pending,busy}=work;
+ const setForm=(value:Form|null|((old:Form|null)=>Form|null))=>owner.update(key,old=>{const form=typeof value==='function'?value(old.form):value;return {...old,form,completed:form?false:old.completed};});
  const [day,setDay]=useState(()=>scheduleDay(new Date().toISOString()));
- const [data,setData]=useState<{items:Item[];workers:Worker[];canWrite:boolean}|null>(null),[loading,setLoading]=useState(false),[disabled,setDisabled]=useState(false),[message,setMessage]=useState(''),[form,setForm]=useState<Form|null>(null),[pending,setPending]=useState<Mutation|null>(null),[busy,setBusy]=useState(false),[conflict,setConflict]=useState(false);
- const lock=useRef(false),generation=useRef(0);const manager=role!=='staff';
+ const [data,setData]=useState<{items:Item[];workers:Worker[];canWrite:boolean}|null>(null),[loading,setLoading]=useState(false),[disabled,setDisabled]=useState(false),[message,setMessage]=useState(''),[conflict,setConflict]=useState(false);
+ const generation=useRef(0),mounted=useRef(false);const manager=role!=='staff';
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const headers={'Accept':'application/json','X-ECH-Schedule-Actor':actor,'X-ECH-Schedule-Role':role};
  const load=useCallback(async()=>{
   const version=++generation.current;setLoading(true);setData(null);
@@ -22,24 +27,25 @@ export function SimpleSchedule({actor,role,fetcher,active,onHold}:{actor:string;
  },[day,actor,role,fetcher]);
  useEffect(()=>{if(active)void load();return()=>{generation.current++;};},[active,load]);
  async function execute(command:Mutation){
-  if(lock.current||!active)return;lock.current=true;onHold(true);setPending(command);setBusy(true);setMessage('Saving schedule…');
-  // Rejections cannot prove that a write did not commit. Keep the exact request.
-  try{const r=await fetcher('/api/admin/operations?simpleSchedule=1',{...requestOptions(),method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(command)});if(!r.ok)throw new Error();const value=await readJson(r,4096) as {schema?:unknown;id?:unknown;revision?:unknown;cancelled?:unknown};if(value.schema!==1||value.id!==command.id||value.revision!==command.revision+1||value.cancelled!==(command.action==='cancel'))throw new Error();
-   setPending(null);onHold(false);setForm(null);await load();
-  }catch{setMessage('The result is unconfirmed. Retry this exact request; do not create another item. The draft and request are held only in this view and may be lost if access changes, the page reloads, or this tab closes.');}
-  finally{lock.current=false;setBusy(false);}
+  const current=owner.get(key);if(canDispatch&&!canDispatch(actor,role)){setMessage('Account access is being checked. No request was sent.');return;}if(!active||current.busy||owner.blocked(key)||(current.pending&&current.pending.operationId!==command.operationId))return;
+  owner.update(key,old=>({...old,pending:old.pending??Object.freeze({...command}),busy:true}));const retained=owner.get(key).pending!;onHold(true);setMessage('Saving schedule…');
+  try{const r=await fetcher('/api/admin/operations?simpleSchedule=1',{...requestOptions(),method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(retained)});if(!r.ok)throw new Error();const value=await readJson(r,4096) as {schema?:unknown;id?:unknown;revision?:unknown;cancelled?:unknown};if(value.schema!==1||value.id!==retained.id||value.revision!==retained.revision+1||value.cancelled!==(retained.action==='cancel'))throw new Error();
+   owner.update(key,old=>old.pending?.operationId===command.operationId?{form:null,pending:null,busy:false,completed:true}:old);onHold(false);if(mounted.current)await load();
+  }catch{owner.update(key,old=>old.pending?.operationId===command.operationId?{...old,busy:false}:old);setMessage('The result is unconfirmed. Retry this exact request; do not create another item. This work is held only in memory and is lost if the page reloads or tab closes.');}
  }
- function submit(e:FormEvent){e.preventDefault();if(!form||lock.current||pending||conflict)return;try{
+ function submit(e:FormEvent){e.preventDefault();const current=owner.get(key),form=current.form;if(!form||current.busy||current.pending||conflict||owner.blocked(key))return;try{
   const start=reportUtcTime(form.start),end=reportUtcTime(form.end);if(start>=end||Date.parse(end)-Date.parse(start)>86400000||!form.workerId||!form.client.trim()||!form.service.trim())throw Error();
   void execute({action:form.id?'edit':'create',operationId:crypto.randomUUID(),id:form.id??crypto.randomUUID(),revision:form.revision,workerId:form.workerId,client:form.client.trim(),service:form.service.trim(),start,end});
  }catch{setMessage('Select staff, enter both labels and valid Vancouver times (maximum 24 hours).');}}
- const change=(key:keyof Form,value:string)=>{onHold(true);setForm(old=>old?{...old,[key]:value}:old);};
- const close=()=>{if(pending)return;if(form&&!window.confirm('Discard unsaved schedule changes?'))return;setForm(null);setConflict(false);onHold(false);};
+ const change=(field:keyof Form,value:string)=>{const current=owner.get(key);if(current.pending||current.busy||owner.blocked(key))return;onHold(true);setForm(old=>old?{...old,[field]:value}:old);};
+ const close=()=>{const current=owner.get(key);if(current.pending||current.busy)return;if(current.form&&!window.confirm('Discard unsaved schedule changes?'))return;setForm(null);setConflict(false);onHold(false);};
+ if(owner.blocked(key)||!allowRecovery&&(form||pending||work.completed))return <section><p role="status">Schedule work is retained in this tab but is unavailable for the current account or role. It is held only in memory.</p></section>;
  if(disabled&&!pending&&!form)return null;
  if(!active)return <section><p>Simple schedule hidden while access is checked.</p></section>;
  return <section className="panel simple-schedule" aria-label="Simple schedule calendar"><h2>Simple schedule</h2>
   <p>Appointments only. This schedule does not verify clinical readiness, qualifications, availability, travel, or attendance. Staff see only their own items.</p>
-  {message&&<p role="status">{message}</p>}{pending&&<button disabled={busy} onClick={()=>void execute(pending)}>Retry exact schedule request</button>}
+  {work.completed&&<p role="status">The previous schedule request was confirmed. <button type="button" onClick={()=>owner.update(key,old=>({...old,completed:false}))}>Dismiss</button></p>}
+  {(message||pending&&!busy)&&<p role="status">{message||'The result is unconfirmed. Retry this exact request; do not create another item. This work is held only in memory and is lost if the page reloads or tab closes.'}</p>}{pending&&<button disabled={busy} onClick={()=>void execute(pending)}>Retry exact schedule request</button>}
   <div className="simple-schedule__controls"><label>First day (Vancouver) <input type="date" value={day} disabled={!!pending||!!form} onChange={e=>{const next=e.currentTarget.value;try{addCalendarDays(next,0);setDay(next);}catch{/* Wait for a valid date. */}}}/></label>
    <button type="button" disabled={!!pending||!!form} onClick={()=>setDay(d=>addCalendarDays(d,-7))}>Previous 7 days</button><button type="button" disabled={!!pending||!!form} onClick={()=>setDay(d=>addCalendarDays(d,7))}>Next 7 days</button>
    <button type="button" disabled={busy} onClick={()=>void load()}>Reload</button>{manager&&data?.canWrite&&!form&&<button type="button" disabled={!!pending||!data} onClick={()=>{onHold(true);setForm(blank());}}>Add appointment</button>}</div>

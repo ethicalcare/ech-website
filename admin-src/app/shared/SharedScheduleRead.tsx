@@ -1,5 +1,6 @@
 'use client';
 import {SimpleSchedule} from './SimpleSchedule';
+import type {SimpleCustody} from './simple-schedule-custody';
 import {CalendarAdjacentButtons} from './CalendarAdjacentButtons';
 import {ScheduleAttentionQueue} from './ScheduleAttentionQueue';
 import {scheduleCapabilityCopy} from './schedule-capability-copy';
@@ -18,21 +19,21 @@ import type {Session} from './live-model';
 import {operationsFeatures,operationsFeatureScope} from './operations-features';
 import {createScheduleClient,type ScheduleSnapshot} from './schedule-client';
 
-// The keyed child owns every request and all protected state. Changing account,
-// role or negotiated features destroys it rather than reusing prior rows.
-export function SharedScheduleRead({session,fetcher=fetch,active=true,todayOnly=false,todayRequest=0,onNavigationHold}:{session:Session|null;fetcher?:typeof fetch;active?:boolean;todayOnly?:boolean;todayRequest?:number;onNavigationHold?:(held:boolean)=>void}){
+// Protected rows remain keyed by current authority. Simple-schedule draft and
+// operation custody is owned separately by the workspace across revalidation.
+export function SharedScheduleRead({session,fetcher=fetch,active=true,todayOnly=false,todayRequest=0,onNavigationHold,custody,canDispatch}:{canDispatch?:(actor:string,role:'owner'|'manager'|'staff')=>boolean;custody?:SimpleCustody;session:Session|null;fetcher?:typeof fetch;active?:boolean;todayOnly?:boolean;todayRequest?:number;onNavigationHold?:(held:boolean)=>void}){
  if(!session?.authenticated || !session.principal.operationalRole)return null;
- if(!operationsFeatures(session).reads)return operationsFeatures(session).simpleSchedule===true?<SimpleOnly key={operationsFeatureScope(session)} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={active} onNavigationHold={onNavigationHold}/>:null;
- return <ScheduleRows key={operationsFeatureScope(session)} scope={operationsFeatureScope(session)} tasksEnabled={operationsFeatures(session).taskResults===true} attendanceEnabled={operationsFeatures(session).visitAttendance===true} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={active} todayRequest={todayRequest} todayOnly={todayOnly&&session.principal.operationalRole==='staff'} recurrenceEnabled={operationsFeatures(session).scheduleRecurrence} planPick={operationsFeatures(session).scheduleTaskPlanPick===true} planRecover={operationsFeatures(session).scheduleTaskPlanRecover===true} schedulingEnabled={operationsFeatures(session).scheduleCommands} actionsEnabled={operationsFeatures(session).visitActions} onNavigationHold={onNavigationHold}/>;
+ if(!operationsFeatures(session).reads)return operationsFeatures(session).simpleSchedule===true?<SimpleOnly key={operationsFeatureScope(session)} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={active} onNavigationHold={onNavigationHold} custody={custody} canDispatch={canDispatch}/>:null;
+ return <ScheduleRows simpleEnabled={operationsFeatures(session).simpleSchedule===true} key={operationsFeatureScope(session)} scope={operationsFeatureScope(session)} tasksEnabled={operationsFeatures(session).taskResults===true} attendanceEnabled={operationsFeatures(session).visitAttendance===true} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={active} todayRequest={todayRequest} todayOnly={todayOnly&&session.principal.operationalRole==='staff'} recurrenceEnabled={operationsFeatures(session).scheduleRecurrence} planPick={operationsFeatures(session).scheduleTaskPlanPick===true} planRecover={operationsFeatures(session).scheduleTaskPlanRecover===true} schedulingEnabled={operationsFeatures(session).scheduleCommands} actionsEnabled={operationsFeatures(session).visitActions} onNavigationHold={onNavigationHold} custody={custody} canDispatch={canDispatch}/>;
 }
-function SimpleOnly({actor,role,fetcher,active,onNavigationHold}:{actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;onNavigationHold?:(held:boolean)=>void}){
+function SimpleOnly({actor,role,fetcher,active,onNavigationHold,custody,canDispatch}:{canDispatch?:(actor:string,role:'owner'|'manager'|'staff')=>boolean;custody?:SimpleCustody;actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;onNavigationHold?:(held:boolean)=>void}){
  const [held,setHeld]=useState(false);
  useLayoutEffect(()=>{onNavigationHold?.(held);},[held,onNavigationHold]);
  useEffect(()=>()=>onNavigationHold?.(false),[onNavigationHold]);
  useEffect(()=>{const warn=(event:BeforeUnloadEvent)=>{if(held){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[held]);
- return <SimpleSchedule actor={actor} role={role} fetcher={fetcher} active={active} onHold={setHeld}/>;
+ return <SimpleSchedule custody={custody} canDispatch={canDispatch} actor={actor} role={role} fetcher={fetcher} active={active} onHold={setHeld}/>;
 }
-function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,active,todayOnly,todayRequest,schedulingEnabled,actionsEnabled,recurrenceEnabled,planPick,planRecover,onNavigationHold}:{todayRequest:number;onNavigationHold?:(held:boolean)=>void;planPick:boolean;planRecover:boolean;scope:string;tasksEnabled:boolean;attendanceEnabled:boolean;actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;todayOnly:boolean;schedulingEnabled:boolean;actionsEnabled:boolean;recurrenceEnabled:boolean}){
+function ScheduleRows({custody,canDispatch,simpleEnabled,scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,active,todayOnly,todayRequest,schedulingEnabled,actionsEnabled,recurrenceEnabled,planPick,planRecover,onNavigationHold}:{canDispatch?:(actor:string,role:'owner'|'manager'|'staff')=>boolean;custody?:SimpleCustody;simpleEnabled:boolean;todayRequest:number;onNavigationHold?:(held:boolean)=>void;planPick:boolean;planRecover:boolean;scope:string;tasksEnabled:boolean;attendanceEnabled:boolean;actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;todayOnly:boolean;schedulingEnabled:boolean;actionsEnabled:boolean;recurrenceEnabled:boolean}){
  const visitButtons=useRef(new Map<string,HTMLButtonElement>());
  const currentVisitButton=useRef<HTMLButtonElement|null>(null);
  const [focusedShift,setFocusedShift]=useState(false);
@@ -110,7 +111,7 @@ function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,a
    const assigned=(data?.visits??[]).filter(visit=>visit.workerId===actor&&visitsOnDay([visit],day).length>0)
     .sort((left,right)=>Date.parse(left.start)-Date.parse(right.start)||left.id.localeCompare(right.id));
    return <section className="panel dashboard-card" aria-label="Shared schedule">
-     <SimpleSchedule actor={actor} role={role} fetcher={fetcher} active={active} onHold={setSimpleHeld}/>
+     <SimpleSchedule custody={custody} canDispatch={canDispatch} allowRecovery={simpleEnabled} actor={actor} role={role} fetcher={fetcher} active={active} onHold={setSimpleHeld}/>
      <h2 ref={scheduleHeading} tabIndex={-1}>Assigned visits</h2>
      {(!selectedVisit&&!leave.pending&&!leave.retained)&&<section aria-label="My day" className="staff-active-shift">
        <h3>My day</h3>
@@ -137,7 +138,7 @@ function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,a
    </section>;
  }
  return <section className="panel dashboard-card" aria-label="Shared schedule">
-  <SimpleSchedule actor={actor} role={role} fetcher={fetcher} active={active} onHold={setSimpleHeld}/>
+  <SimpleSchedule custody={custody} canDispatch={canDispatch} allowRecovery={simpleEnabled} actor={actor} role={role} fetcher={fetcher} active={active} onHold={setSimpleHeld}/>
   <h2 ref={scheduleHeading} tabIndex={-1}>Shared visit schedule</h2><p>{scheduleCapabilityCopy(role,{scheduleCommands:schedulingEnabled,visitActions:actionsEnabled,taskResults:tasksEnabled})} Times shown in Vancouver time.</p>
   {role==='staff'&&active&&day===today&&data&&!leave.pending&&!leave.retained&&!showingFocusedShift&&<section aria-label="My day" className="staff-active-shift">
    <h3>My day</h3>
