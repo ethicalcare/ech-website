@@ -21,8 +21,16 @@ import {createScheduleClient,type ScheduleSnapshot} from './schedule-client';
 // The keyed child owns every request and all protected state. Changing account,
 // role or negotiated features destroys it rather than reusing prior rows.
 export function SharedScheduleRead({session,fetcher=fetch,active=true,todayOnly=false,todayRequest=0,onNavigationHold}:{session:Session|null;fetcher?:typeof fetch;active?:boolean;todayOnly?:boolean;todayRequest?:number;onNavigationHold?:(held:boolean)=>void}){
- if(!session?.authenticated || !operationsFeatures(session).reads || !session.principal.operationalRole)return null;
+ if(!session?.authenticated || !session.principal.operationalRole)return null;
+ if(!operationsFeatures(session).reads)return operationsFeatures(session).simpleSchedule===true?<SimpleOnly key={operationsFeatureScope(session)} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={active} onNavigationHold={onNavigationHold}/>:null;
  return <ScheduleRows key={operationsFeatureScope(session)} scope={operationsFeatureScope(session)} tasksEnabled={operationsFeatures(session).taskResults===true} attendanceEnabled={operationsFeatures(session).visitAttendance===true} actor={session.principal.id} role={session.principal.operationalRole} fetcher={fetcher} active={active} todayRequest={todayRequest} todayOnly={todayOnly&&session.principal.operationalRole==='staff'} recurrenceEnabled={operationsFeatures(session).scheduleRecurrence} planPick={operationsFeatures(session).scheduleTaskPlanPick===true} planRecover={operationsFeatures(session).scheduleTaskPlanRecover===true} schedulingEnabled={operationsFeatures(session).scheduleCommands} actionsEnabled={operationsFeatures(session).visitActions} onNavigationHold={onNavigationHold}/>;
+}
+function SimpleOnly({actor,role,fetcher,active,onNavigationHold}:{actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;onNavigationHold?:(held:boolean)=>void}){
+ const [held,setHeld]=useState(false);
+ useLayoutEffect(()=>{onNavigationHold?.(held);},[held,onNavigationHold]);
+ useEffect(()=>()=>onNavigationHold?.(false),[onNavigationHold]);
+ useEffect(()=>{const warn=(event:BeforeUnloadEvent)=>{if(held){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[held]);
+ return <SimpleSchedule actor={actor} role={role} fetcher={fetcher} active={active} onHold={setHeld}/>;
 }
 function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,active,todayOnly,todayRequest,schedulingEnabled,actionsEnabled,recurrenceEnabled,planPick,planRecover,onNavigationHold}:{todayRequest:number;onNavigationHold?:(held:boolean)=>void;planPick:boolean;planRecover:boolean;scope:string;tasksEnabled:boolean;attendanceEnabled:boolean;actor:string;role:'owner'|'manager'|'staff';fetcher:typeof fetch;active:boolean;todayOnly:boolean;schedulingEnabled:boolean;actionsEnabled:boolean;recurrenceEnabled:boolean}){
  const visitButtons=useRef(new Map<string,HTMLButtonElement>());
