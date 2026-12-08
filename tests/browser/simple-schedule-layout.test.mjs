@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {chromium} from 'playwright-core';
+import {readFile, mkdir} from 'node:fs/promises';
+
+const root=new URL('../../',import.meta.url);
+const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {SimpleSchedule} from './admin-src/app/shared/SimpleSchedule';import './admin-src/app/shared/shared-schedule-calendar.css';const items=location.search.includes('populated')?[{id:'1',workerId:'1',client:'Fictional client',service:'Home support',start:'2026-12-09T17:00:00.000Z',end:'2026-12-09T18:00:00.000Z',revision:1}]:[];createRoot(document.getElementById('root')).render(<SimpleSchedule actor="fictional" role="manager" active={true} onHold={()=>{}} fetcher={async()=>Response.json({schema:1,items,workers:[{id:'1',name:'Fictional staff'}],canWrite:true})}/>);`;
+const result=await build({stdin:{contents:entry,resolveDir:root.pathname,sourcefile:'fixture.tsx',loader:'tsx'},bundle:true,write:false,format:'iife',jsx:'automatic',outdir:'fixture'});
+const script=result.outputFiles.find(x=>x.path.endsWith('.js')).text,css=result.outputFiles.find(x=>x.path.endsWith('.css')).text,base=await readFile(new URL('admin-src/app/base.css',root),'utf8');
+test('simple schedule keeps seven aligned days and controls within the viewport',async()=>{
+ const browser=await chromium.launch({headless:true});try{for(const width of [390,1440])for(const state of ['empty','populated']){
+ const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});try{const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!=='https://fixture.invalid')return r.abort();if(u.pathname==='/fixture.js')return r.fulfill({contentType:'text/javascript',body:script});return r.fulfill({contentType:'text/html',body:`<html><head><style>${base}\n${css}</style></head><body><main class="app-shell" style="display:block;padding:16px"><div id="root"></div></main><script src="/fixture.js"></script></body></html>`});});await page.goto('https://fixture.invalid/?'+state);await page.locator('input[type=date]').fill('2026-12-09');const calendar=page.getByRole('region',{name:'Simple schedule seven-day calendar'});await calendar.waitFor();const days=calendar.locator('section');assert.equal(await days.count(),7);if(state==='populated')await calendar.getByText('Fictional client').waitFor();else assert.equal(await calendar.getByText('No appointments').count(),7);const geometry=await days.evaluateAll(es=>es.map(e=>{let r=e.getBoundingClientRect();return {y:r.y,height:r.height};}));assert.ok(geometry.every(x=>Math.abs(x.y-geometry[0].y)<1&&Math.abs(x.height-geometry[0].height)<1),JSON.stringify({width,state,geometry}));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(errors,[]);if(process.env.SCHEDULE_EVIDENCE){await mkdir(process.env.SCHEDULE_EVIDENCE,{recursive:true});await page.screenshot({path:`${process.env.SCHEDULE_EVIDENCE}/${width}-${state}.png`,fullPage:true});}
+ }finally{await context.close();}
+ }}finally{await browser.close();}
+});
