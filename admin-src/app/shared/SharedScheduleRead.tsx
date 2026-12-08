@@ -1,4 +1,5 @@
 'use client';
+import {SimpleSchedule} from './SimpleSchedule';
 import {CalendarAdjacentButtons} from './CalendarAdjacentButtons';
 import {ScheduleAttentionQueue} from './ScheduleAttentionQueue';
 import {scheduleCapabilityCopy} from './schedule-capability-copy';
@@ -36,7 +37,7 @@ function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,a
  const [coverage,setCoverage]=useState<CalendarCoverage>(todayOnly?'day':'full');
  const [view,setView]=useState<CalendarView>('week');
  const [day,setDay]=useState(()=>scheduleDay(new Date().toISOString()));
- const [creationKind,setCreationKind]=useState<'care'|'meeting'|null>(null),[creationHeld,setCreationHeld]=useState(false);
+ const [creationKind,setCreationKind]=useState<'care'|'meeting'|null>(null),[creationHeld,setCreationHeld]=useState(false),[simpleHeld,setSimpleHeld]=useState(false);
  const createOpen=creationKind!==null;
  const [creationStaff,setCreationStaff]=useState<import('./schedule-client').ScheduleIdentity[]>([]);
  const createClient=useMemo(()=>role==='staff'?null:createScheduleCreateClient(fetcher,actor,role),[fetcher,actor,role]);
@@ -52,13 +53,13 @@ function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,a
  },[fetcher,actor,role,planRecover,planPick]);
  const creationConfirmed=useCallback(()=>setReload(value=>value+1),[]);
  const [leave,setLeave]=useState<VisitLeaveState>({dirty:false,pending:false});
- useLayoutEffect(()=>{onNavigationHold?.(!!(creationHeld||leave.dirty||leave.pending||leave.retained));},[onNavigationHold,creationHeld,leave.dirty,leave.pending,leave.retained]);
+ useLayoutEffect(()=>{onNavigationHold?.(!!(simpleHeld||creationHeld||leave.dirty||leave.pending||leave.retained));},[onNavigationHold,simpleHeld,creationHeld,leave.dirty,leave.pending,leave.retained]);
  useEffect(()=>()=>onNavigationHold?.(false),[onNavigationHold]);
  const canLeave=()=>!leave.pending&&(!(leave.dirty||leave.retained)||window.confirm('Discard the unsaved visit draft and retained request?'));
  const close=()=>{if(canLeave()){setFocusedShift(false);returnToShift.current=focusedShift;returnFocus.current=origin.current;returnElement.current=focusedShift?null:attentionOrigin.current;setSelected(null);setLeave({dirty:false,pending:false});}};
  const invalidate=useCallback(()=>{setFocusedShift(false);setCreationKind(null);setCreationHeld(false);setSelected(null);setLeave({dirty:false,pending:false});setReload(value=>value+1);},[]);
  const confirmed=useCallback((visit:import('./schedule-client').ScheduleVisit)=>{setState(current=>current.snapshot?{...current,snapshot:{...current.snapshot,visits:current.snapshot.visits.map(row=>row.id===visit.id?visit:row)}}:current);setSelected({id:visit.id,revision:visit.revision});},[]);
- useEffect(()=>{if(typeof window==='undefined')return;const warn=(event:BeforeUnloadEvent)=>{if(creationHeld||leave.dirty||leave.pending||leave.retained){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[leave,creationHeld]);
+ useEffect(()=>{if(typeof window==='undefined')return;const warn=(event:BeforeUnloadEvent)=>{if(simpleHeld||creationHeld||leave.dirty||leave.pending||leave.retained){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[simpleHeld,leave,creationHeld]);
  const [selected,setSelected]=useState<{id:string;revision:number}|null>(null);
  const appliedTodayRequest=useRef(0);
  useLayoutEffect(()=>{
@@ -101,6 +102,7 @@ function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,a
    const assigned=(data?.visits??[]).filter(visit=>visit.workerId===actor&&visitsOnDay([visit],day).length>0)
     .sort((left,right)=>Date.parse(left.start)-Date.parse(right.start)||left.id.localeCompare(right.id));
    return <section className="panel dashboard-card" aria-label="Shared schedule">
+     <SimpleSchedule actor={actor} role={role} fetcher={fetcher} active={active} onHold={setSimpleHeld}/>
      <h2 ref={scheduleHeading} tabIndex={-1}>Assigned visits</h2>
      {(!selectedVisit&&!leave.pending&&!leave.retained)&&<section aria-label="My day" className="staff-active-shift">
        <h3>My day</h3>
@@ -127,6 +129,7 @@ function ScheduleRows({scope,tasksEnabled,attendanceEnabled,actor,role,fetcher,a
    </section>;
  }
  return <section className="panel dashboard-card" aria-label="Shared schedule">
+  <SimpleSchedule actor={actor} role={role} fetcher={fetcher} active={active} onHold={setSimpleHeld}/>
   <h2 ref={scheduleHeading} tabIndex={-1}>Shared visit schedule</h2><p>{scheduleCapabilityCopy(role,{scheduleCommands:schedulingEnabled,visitActions:actionsEnabled,taskResults:tasksEnabled})} Times shown in Vancouver time.</p>
   {role==='staff'&&active&&day===today&&data&&!leave.pending&&!leave.retained&&!showingFocusedShift&&<section aria-label="My day" className="staff-active-shift">
    <h3>My day</h3>
