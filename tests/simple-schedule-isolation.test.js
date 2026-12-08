@@ -13,7 +13,9 @@ test('simple scheduling alone retains authentication, role and selector isolatio
  const f=sessionOperationsFeatures({active:true,operational_role:'manager'},env);assert.equal(f.simpleSchedule,true);assert.equal(f.reads,false);assert.equal(f.scheduleCommands,false);assert.equal(f.visitActions,false);
 });
 
-test('simple schedule RPC conflict reaches client as schedule_conflict',async()=>{
- const p=provider(),calls=[];const fetcher=async(url,options)=>{if(new URL(url).pathname==='/rest/v1/rpc/ech_simple_schedule'){calls.push(JSON.parse(options.body));return Response.json({code:'PT409',message:'Select a current staff account'},{status:409});}return p.fetcher(url,options);};
- const response=await handleAdmin('operations',req('simpleSchedule=1','POST'),env,fetcher);assert.equal(response.status,409);assert.equal((await response.json()).error.code,'schedule_conflict');assert.equal(calls.length,1);assert.equal(calls[0].p_action,'create');assert.equal(calls[0].p_payload.operationId,command.operationId);assert.equal(calls[0].p_payload.workerId,command.workerId);
+test('upstream conflicts without proven origin remain unconfirmed',async()=>{
+ for(const body of [{error:'proxy conflict'},{code:'PT409',message:'Select a current staff account'}]){
+  const p=provider(),calls=[];const fetcher=async(url,options)=>{if(new URL(url).pathname==='/rest/v1/rpc/ech_simple_schedule'){calls.push(JSON.parse(options.body));return Response.json(body,{status:409});}return p.fetcher(url,options);};
+  const response=await handleAdmin('operations',req('simpleSchedule=1','POST'),env,fetcher);assert.equal(response.status,502);assert.equal((await response.json()).error.code,'write_unconfirmed');assert.equal(calls.length,1);assert.equal(calls[0].p_payload.operationId,command.operationId);
+ }
 });
