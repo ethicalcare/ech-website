@@ -1,6 +1,9 @@
 {
   "origin": "https://ethicalcarehome.ca",
   "indexing": true,
-  "pageCount": 49,
-  "productionBranch": "main"
+  "pageCount": 50,
+  "productionBranch": "main",
+  "unlistedReviewRoutes": [
+    "/services/post-hospitalization-care/burnaby/"
+  ]
 }

@@ -111,6 +111,7 @@ for (const path of files) {
       assert(name.endsWith("index.html"), `Unexpected HTML route: ${name}`);
       const route = "/" + name.replace(/index\.html$/, "");
       routes.add(`${config.origin}${route}`);
+      if ((config.unlistedReviewRoutes || []).includes(route)) assert(text.includes('<meta name="robots" content="noindex,nofollow,noarchive">'), `Review route must stay out of search: ${route}`);
       assert(text.includes(`<link rel="canonical" href="${config.origin}${route}">`), `Canonical mismatch: ${name}`);
       assert(!/href="[^"#?]*index\.html/.test(text), `Noncanonical internal link: ${name}`);
       const socialURL = text.match(/<meta property="og:url" content="([^"]+)"/)?.[1];
@@ -130,7 +131,11 @@ if (!output || files.includes(sitemapPath)) {
   const xml = await readFile(sitemapPath, "utf8");
   const locations = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
   assert(new Set(locations).size === locations.length, "Duplicate sitemap URL.");
-  assert(locations.length === routes.size && locations.every((url) => routes.has(url)), "Sitemap and canonical route inventory differ.");
+  const listed = new Set(routes);
+  for (const route of config.unlistedReviewRoutes || []) {
+    assert(listed.delete(`${config.origin}${route}`), `Review route not found: ${route}`);
+  }
+  assert(locations.length === listed.size && locations.every((url) => listed.has(url)), "Sitemap and listed canonical routes differ.");
   assert(!xml.includes("<lastmod>"), "Only add modification dates when their source is maintained.");
 }
 if (output) assert(await readFile(resolve(site, "_headers"), "utf8") === staticHeaders(isPublicBuild(config)), "Cloudflare headers do not match the build environment.");

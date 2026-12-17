@@ -41,7 +41,8 @@ async function assertExists(path, message) {
 }
 
 const pages = (await findIndexPages(projectDir)).filter(path => path !== resolve(projectDir, 'fictional-badge/index.html')).sort();
-assert(pages.length === 49, `Expected 49 local pages, found ${pages.length}`);
+const config = JSON.parse(await readFile(resolve(projectDir, "../site.config.json"), "utf8"));
+assert(pages.length === config.pageCount, `Expected ${config.pageCount} local pages, found ${pages.length}`);
 
 let localLinkCount = 0;
 let localAssetCount = 0;

@@ -32,10 +32,11 @@ async function prepare(directory) {
           throw new Error(`${route}: approved authorship and article dates are required before indexing.`);
         }
       }
-      const directive = indexable && route !== '/fictional-badge/' ? "index,follow,max-image-preview:large" : "noindex,nofollow,noarchive";
+      const pageIndexable = indexable && route !== '/fictional-badge/' && !(config.unlistedReviewRoutes || []).includes(route);
+      const directive = pageIndexable ? "index,follow,max-image-preview:large" : "noindex,nofollow,noarchive";
       html = html.replace(/<meta name="robots" content="[^"]+">/, `<meta name="robots" content="${directive}">`);
       await writeFile(path, html);
-      if (indexable && route !== '/fictional-badge/') urls.push(`${config.origin}${route}`);
+      if (pageIndexable) urls.push(`${config.origin}${route}`);
     }
   }
 }
